@@ -6,6 +6,24 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.0] — 2026-12-09
+
+### Changed
+- **Restarting the service installs the Python requirements.** The systemd
+  unit runs `venv/bin/pip install -r requirements.txt` before gunicorn
+  (`ExecStartPre`), so an update is just `git pull` and
+  `sudo systemctl restart portpatrol`. With nothing new to install it takes
+  under a second and needs no network. If pip fails (PyPI unreachable) the
+  error goes to the journal and PortPatrol starts with the packages it has
+  (start timeout raised to 5 minutes for big downloads).
+
+Deploy: PortPatrol server — this once, because the unit file changes:
+`cd ~/PortPatrol && git pull && sudo bash install.sh` (keeps `.env`, rewrites
+the unit, installs requirements, restarts). After that every update is
+`git pull` + `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.7.0] — 2026-12-09
 
 ### Added

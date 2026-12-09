@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.7.0**
+Current version: **1.8.0**
 
 ---
 
@@ -168,10 +168,14 @@ template.
 ### Update
 
 ```bash
-cd ~/PortPatrol && git pull && venv/bin/pip install -r requirements.txt && sudo systemctl restart portpatrol
+cd ~/PortPatrol && git pull && sudo systemctl restart portpatrol
 ```
 
-Schema changes apply on start. Logs: `sudo journalctl -u portpatrol -f`.
+Every start of the service first installs `requirements.txt` into the venv
+(`ExecStartPre`), so new or changed packages come in with the restart. When
+nothing changed it takes under a second and needs no network. If pip fails
+(PyPI unreachable), the error is in the journal and PortPatrol starts with
+the packages it has. Schema changes apply on start. Logs: `sudo journalctl -u portpatrol -f`.
 
 ### Development
 
