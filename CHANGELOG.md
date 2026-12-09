@@ -6,6 +6,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.5.0] — 2026-12-09
+
+### Added
+- **Sort the Switches page** by name, address or status: click a column
+  heading, click again to reverse. Addresses sort numerically
+  (10.0.0.9 before 10.0.0.10), hostnames after the IPs. Status sorts
+  problems first: not responding, waiting for first poll, paused,
+  responding; switches with the same status stay A–Z by name. The order is
+  in the URL, so it can be bookmarked, and Pause / Resume / Remove return
+  to the same order.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.4.0] — 2026-12-09
 
 ### Fixed

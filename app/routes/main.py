@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
+import ipaddress
 import logging
 from datetime import datetime, timezone
 
@@ -197,13 +198,52 @@ def history(switch_id):
 
 # ---- the list of switches ---------------------------------------------------------------
 
+# Status order, problems first: not responding, waiting, paused, responding.
+_STATUS_RANK = {"Not responding": 0, "Waiting for first poll": 1, "Polling paused": 2,
+                "Responding": 3}
+
+
+def _name_key(s):
+    return (s["name"] or s["ip"]).lower()
+
+
+def _ip_key(s):
+    """IPv4 addresses in numeric order (10.0.0.9 before 10.0.0.10), hostnames after."""
+    try:
+        return (0, int(ipaddress.ip_address(s["ip"])), "")
+    except ValueError:
+        return (1, 0, s["ip"].lower())
+
+
+SWITCH_SORTS = {
+    "name": lambda s: _name_key(s),
+    "ip": _ip_key,
+    "status": lambda s: _STATUS_RANK.get(switch_state(s)[1], 9),
+}
+
+
+def _back_to_switches():
+    """Redirect to the list, keeping the sort the form was posted from."""
+    sort = request.form.get("sort")
+    args = {"sort": sort} if sort in SWITCH_SORTS and sort != "name" else {}
+    if request.form.get("dir") == "desc":
+        args["dir"] = "desc"
+    return redirect(url_for("main.switches_page", **args))
+
+
 @main_bp.get("/switches")
 def switches_page():
+    sort = request.args.get("sort", "name")
+    if sort not in SWITCH_SORTS:
+        sort = "name"
+    desc = request.args.get("dir") == "desc"
     switches = dbm.query(
         "SELECT id, ip, name, enabled, last_poll_at, last_ok_at, last_error,"
         "       community IS NOT NULL AS own_community"
-        "  FROM switches ORDER BY lower(coalesce(name, ip))")
-    return render_template("switches.html", switches=switches)
+        "  FROM switches")
+    switches.sort(key=_name_key)               # ties stay A-Z by name either way
+    switches.sort(key=SWITCH_SORTS[sort], reverse=desc)
+    return render_template("switches.html", switches=switches, sort=sort, desc=desc)
 
 
 def _community_ok(community) -> bool:
@@ -342,7 +382,7 @@ def switch_toggle(switch_id):
         abort(404)
     audit.info("%s id=%d ip=%s actor=%s", "SWITCH_RESUME" if row["enabled"] else "SWITCH_PAUSE",
                switch_id, row["ip"], g.current_user.get("username"))
-    return redirect(url_for("main.switches_page"))
+    return _back_to_switches()
 
 
 @main_bp.post("/switches/<int:switch_id>/remove")
@@ -356,4 +396,4 @@ def switch_remove(switch_id):
     audit.info("SWITCH_REMOVE id=%d ip=%s name=%r actor=%s", switch_id, row["ip"],
                row["name"], g.current_user.get("username"))
     flash("Removed %s and its history." % (row["name"] or row["ip"]), "info")
-    return redirect(url_for("main.switches_page"))
+    return _back_to_switches()
