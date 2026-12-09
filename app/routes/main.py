@@ -99,32 +99,28 @@ TOP_ISSUES = 10                         # shown in the Overview's top-issues box
 
 
 def top_issues(switches, optics, error_ports):
-    """What needs looking at now, worst first: switches not responding, optics
-    with no light, optics below the floor (furthest below first), then ports
-    with new errors in the last 15 minutes (most first). Same rules as the
-    rest of the Overview, so the box and the switch sections agree."""
+    """Link and fiber problems, worst first: optics with no light, optics
+    below the floor (furthest below first), then ports with new errors in the
+    last 15 minutes (most first). A switch not answering SNMP is not listed:
+    it shows on its own section below. Same rules as the rest of the
+    Overview, so the box and the switch sections agree."""
     names = {s["id"]: s["name"] or s["ip"] for s in switches}
     issues = []
-    for s in switches:
-        if switch_state(s)[0] == "down":
-            issues.append({"rank": (0, 0), "switch_id": s["id"], "where": names[s["id"]],
-                           "port": None, "alias": None, "what": "Not responding",
-                           "detail": s["last_error"], "since": s["last_ok_at"], "never": not s["last_ok_at"]})
     floor = settings.get("rx_min_dbm")
     for o in optics:
         if o["switch_id"] not in names or optic_state(o)[0] != "down":
             continue
         if o["los"]:
-            rank, what, detail = (1, 0), "No light", None
+            rank, what, detail = (0, 0), "No light", None
         else:
-            rank, what = (2, o["rx_dbm"] - floor), "Optic below floor"
+            rank, what = (1, o["rx_dbm"] - floor), "Optic below floor"
             detail = "%.2f dBm, %.1f dB under the %g dBm floor" % (o["rx_dbm"], floor - o["rx_dbm"], floor)
         issues.append({"rank": rank, "switch_id": o["switch_id"], "where": names[o["switch_id"]],
                        "port": o["name"], "alias": o["alias"], "what": what, "detail": detail})
     for p in error_ports:
         if p["switch_id"] not in names or not p["recent"]:
             continue
-        issues.append({"rank": (3, -p["recent"]), "switch_id": p["switch_id"],
+        issues.append({"rank": (2, -p["recent"]), "switch_id": p["switch_id"],
                        "where": names[p["switch_id"]], "port": p["name"], "alias": p["alias"],
                        "what": "New port errors",
                        "detail": "{:,} in the last 15 minutes, {:,} in 24 hours".format(

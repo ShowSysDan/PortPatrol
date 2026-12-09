@@ -6,6 +6,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.1] — 2026-12-09
+
+### Changed
+- **Top issues lists only link and fiber problems**: optics with no light,
+  optics below the floor and ports with new errors. A switch not answering
+  SNMP is no longer listed there (it still shows *Not responding* in its own
+  section and in the summary line).
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.8.0] — 2026-12-09
 
 ### Changed
