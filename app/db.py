@@ -167,7 +167,8 @@ _MIGRATION_LOCK = "portpatrol:migrate"
 def migrate(app) -> None:
     """Create this app's schema and tables. Safe on every start: every
     statement is IF NOT EXISTS, and concurrent starts are serialized by an
-    advisory lock. Seeds SEED_SWITCHES only into an empty switches table."""
+    advisory lock. Copies settings an older .env still sets into the settings
+    table, once (settings.import_from_env)."""
     schema = app.config["DATABASE_SCHEMA"]
     path = os.path.join(os.path.dirname(__file__), "schema.sql")
     with open(path, encoding="utf-8") as fh:
@@ -179,11 +180,12 @@ def migrate(app) -> None:
             cur.execute("CREATE SCHEMA IF NOT EXISTS %s" % ident(schema))
             cur.execute("SET LOCAL search_path TO %s" % ident(schema))
             cur.execute(ddl)
-            cur.execute("SELECT count(*) FROM switches")
-            if cur.fetchone()[0] == 0:
-                for ip in app.config.get("SEED_SWITCHES", []):
-                    cur.execute("INSERT INTO switches (ip) VALUES (%s) ON CONFLICT DO NOTHING", (ip,))
+            from app.services.settings import import_from_env
+            imported = import_from_env(cur)
         conn.commit()
     finally:
         conn.close()
     logger.info("schema %s ready", schema)
+    if imported:
+        logger.warning("SETTINGS_IMPORTED from .env: %s. They are edited on the Settings page "
+                       "now, and these lines can be removed from .env.", ", ".join(imported))

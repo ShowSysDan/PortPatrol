@@ -6,6 +6,43 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.3.0] — 2026-12-09
+
+### Added
+- **Settings page** (`/settings`, PortPatrol admins only): default SNMP
+  community (write-only, never shown), poll interval, SNMP timeout /
+  retries, optic floor and recovery margin, port-error clear time, history
+  retention, syslog on/off / server / port / udp-tcp / facility, and the
+  321Theater password-page link. Stored in the new `settings` table,
+  validated, applied within 15 seconds in every process with no restart
+  (syslog is re-pointed live), logged as `SETTINGS_CHANGE`.
+- *Send a test line to syslog* button (`SYSLOG_TEST`).
+
+### Changed
+- **`.env` holds only the database connection** (plus listen address,
+  sign-in cookie settings and `RUN_POLLER`). `install.sh` asks only for
+  those. The Flask secret is generated and kept in the database unless
+  `SECRET_KEY` is set.
+- Upgrading: app settings still in `.env` are copied into the database once
+  on the first start (`SETTINGS_IMPORTED`); after that the Settings page
+  wins and the lines can be removed.
+
+### Removed
+- `SEED_SWITCHES` (use the CSV import).
+
+### Fixed
+- `install.sh` rejected every listen address, the default `0.0.0.0:5070`
+  included (malformed bracket expression in the host:port check), so it
+  stopped before writing the service. It now accepts `host:port` and
+  `[ipv6]:port`.
+- `.env` written by `install.sh` gets the run user's group as well as owner.
+
+Schema: new `settings` table (created automatically on start).
+
+Deploy: first install — follow README → Install.
+
+---
+
 ## [1.2.0] — 2026-12-09
 
 ### Added

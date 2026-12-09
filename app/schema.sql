@@ -61,3 +61,12 @@ CREATE TABLE IF NOT EXISTS optic_samples (
 );
 CREATE INDEX IF NOT EXISTS optic_samples_port_ts ON optic_samples (port_id, ts);
 CREATE INDEX IF NOT EXISTS optic_samples_ts ON optic_samples (ts);
+
+-- App settings edited on the Settings page (app/services/settings.py).
+-- One row per changed setting, a missing key has its default. Values are text.
+CREATE TABLE IF NOT EXISTS settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by  TEXT
+);

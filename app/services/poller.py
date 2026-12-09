@@ -1,5 +1,5 @@
 """
-Background poller: reads every enabled switch every POLL_INTERVAL seconds
+Background poller: reads every enabled switch every poll_interval seconds (Settings page)
 and stores the results in PostgreSQL.
 
 create_app() starts it in a daemon thread (RUN_POLLER=1). Exactly ONE poller
@@ -17,10 +17,12 @@ Events go to the audit log (journal + syslog), once per change of state,
 never once per poll:
   SWITCH_DOWN / SWITCH_UP          switch stops / starts answering SNMP
   PORT_ERRORS / PORT_ERRORS_CLEAR  a port logs new errors after being clean /
-                                   has logged none for ERROR_CLEAR_MINUTES
-  OPTIC_LOS / OPTIC_LOW / OPTIC_OK no light / receive level below RX_MIN_DBM /
-                                   back above RX_MIN_DBM + OPTIC_HYSTERESIS_DB
+                                   has logged none for error_clear_minutes
+  OPTIC_LOS / OPTIC_LOW / OPTIC_OK no light / receive level below rx_min_dbm /
+                                   back above rx_min_dbm + optic_hysteresis_db
                                    (or the optic was removed)
+Thresholds, intervals and SNMP options are app settings (Settings page),
+re-read at the start of every cycle.
 The alarm state lives in ports (error_alarm, optic_alarm) so a restart does
 not repeat or lose an event. Events are logged after the transaction commits.
 """
@@ -35,7 +37,7 @@ from datetime import datetime, timedelta, timezone
 
 from app import db as dbm
 from app.db import DatabaseUnavailable
-from app.services import snmp
+from app.services import settings, snmp
 
 logger = logging.getLogger("portpatrol.poller")
 audit = logging.getLogger("portpatrol.audit")
@@ -82,8 +84,8 @@ def _alarm_events(cur, switch, result, now, error_ports, cfg):
     (level, format, args) to log once the transaction has committed."""
     events = []
     label = clean(result["name"] or switch["name"] or switch["ip"])
-    floor = cfg["RX_MIN_DBM"]
-    clear_after = timedelta(minutes=cfg["ERROR_CLEAR_MINUTES"])
+    floor = cfg["rx_min_dbm"]
+    clear_after = timedelta(minutes=cfg["error_clear_minutes"])
     cur.execute("SELECT id, if_index, name, alias, error_alarm, last_new_errors_at, optic_alarm"
                 "  FROM ports WHERE switch_id = %s", (switch["id"],))
     for port in cur.fetchall():
@@ -100,7 +102,7 @@ def _alarm_events(cur, switch, result, now, error_ports, cfg):
         elif error_alarm and (last_new is None or now - last_new >= clear_after):
             error_alarm = False
             events.append((logging.INFO, "PORT_ERRORS_CLEAR %s quiet_minutes=%d",
-                           (where, cfg["ERROR_CLEAR_MINUTES"])))
+                           (where, cfg["error_clear_minutes"])))
 
         optic = result["optics"].get(port["if_index"])
         before = port["optic_alarm"]
@@ -109,7 +111,7 @@ def _alarm_events(cur, switch, result, now, error_ports, cfg):
             if before:
                 events.append((logging.INFO, "OPTIC_OK %s reason=optic_removed", (where,)))
         else:
-            after = _optic_state(optic, before, floor, cfg["OPTIC_HYSTERESIS_DB"])
+            after = _optic_state(optic, before, floor, cfg["optic_hysteresis_db"])
             rx = "n/a" if optic.get("rx_dbm") is None else "%.2f" % optic["rx_dbm"]
             if after != before:
                 if after == "los":
@@ -188,8 +190,8 @@ async def poll_once(engine, cfg):
     switches = dbm.query("SELECT id, ip, community, name, last_error, last_ok_at"
                          " FROM switches WHERE enabled ORDER BY id")
     results = await asyncio.gather(
-        *(snmp.poll_switch(engine, s["ip"], s["community"] or cfg["SNMP_COMMUNITY"],
-                           cfg["SNMP_TIMEOUT"], cfg["SNMP_RETRIES"]) for s in switches),
+        *(snmp.poll_switch(engine, s["ip"], s["community"] or cfg["snmp_community"],
+                           cfg["snmp_timeout"], cfg["snmp_retries"]) for s in switches),
         return_exceptions=True)
     now = datetime.now(timezone.utc)
     for switch, result in zip(switches, results):
@@ -276,7 +278,7 @@ class _LeaderLock:
         self._conn = None
 
 
-async def run_forever(cfg):
+async def run_forever():
     from pysnmp.hlapi.v3arch.asyncio import SnmpEngine
 
     engine = SnmpEngine()
@@ -285,12 +287,14 @@ async def run_forever(cfg):
     db_down_logged = False
     while True:
         started = time.monotonic()
+        cfg = settings.defaults()
         try:
+            cfg = settings.load()          # Settings page changes apply from the next cycle
             if lock.held():
                 count = await poll_once(engine, cfg)
                 logger.debug("polled %d switches in %.1fs", count, time.monotonic() - started)
                 if started - last_prune > PRUNE_EVERY_S:
-                    prune(cfg["RETENTION_DAYS"])
+                    prune(cfg["retention_days"])
                     last_prune = started
             db_down_logged = False
         except DatabaseUnavailable as exc:
@@ -299,14 +303,11 @@ async def run_forever(cfg):
                 db_down_logged = True
         except Exception:
             logger.exception("poll cycle failed")
-        await asyncio.sleep(max(1, cfg["POLL_INTERVAL"] - (time.monotonic() - started)))
+        await asyncio.sleep(max(1, cfg["poll_interval"] - (time.monotonic() - started)))
 
 
-def start_in_thread(app):
-    keys = ("SNMP_COMMUNITY", "SNMP_TIMEOUT", "SNMP_RETRIES", "POLL_INTERVAL", "RETENTION_DAYS",
-            "RX_MIN_DBM", "OPTIC_HYSTERESIS_DB", "ERROR_CLEAR_MINUTES")
-    cfg = {k: app.config[k] for k in keys}
-    thread = threading.Thread(target=lambda: asyncio.run(run_forever(cfg)),
+def start_in_thread():
+    thread = threading.Thread(target=lambda: asyncio.run(run_forever()),
                               name="portpatrol-poller", daemon=True)
     thread.start()
     return thread

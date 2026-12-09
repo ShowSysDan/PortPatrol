@@ -25,6 +25,14 @@ needs redeploying. Same commit as the change.
 - Timestamps here are `TIMESTAMPTZ` compared with `now()`; Python stamps use
   `datetime.now(timezone.utc)`.
 
+## Settings: database, not .env
+- `.env` / `config.py` = the DB connection + server-level items only
+  (bind, cookie, RUN_POLLER). Every other knob is a `Setting` in
+  `services/settings.py` (SPEC), edited on `/settings` (admin_required),
+  read with `settings.get()` / `load()` (15 s cache). Templates use
+  `settings.for_display()` so the 503 page renders with the DB down.
+- A new setting: add it to SPEC (with `env=` only if it used to be an env var).
+
 ## Sign-in — the family's shared sessions (keep every rule)
 - Accounts: `<AUTH_DB_SCHEMA>.users`, READ ONLY (321Theater owns it).
   Sessions: `<AUTH_DB_SCHEMA>.app_sessions` via `services/session_service.py`

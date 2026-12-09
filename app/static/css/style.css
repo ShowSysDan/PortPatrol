@@ -185,6 +185,25 @@ button.danger { color: var(--crit-text); }
   .optics .meter-cell, .optics thead th:nth-child(2) { display: none; }   /* numbers over meter on phones */
 }
 
+/* ---- settings ---- */
+.settings-form { max-width: 46rem; margin-top: 1.2rem; }
+.settings-form fieldset { border: 0; border-top: 1px solid var(--line); margin: 0 0 1.4rem; padding: 0.9rem 0 0; }
+.settings-form legend { font-weight: 700; font-size: 1.1rem; padding: 0 0.5rem 0 0; }
+.settings-form .field { display: grid; grid-template-columns: 14rem 1fr; gap: 0.2rem 1rem; align-items: center; margin: 0 0 0.9rem; }
+.settings-form .field > .hint { grid-column: 2; margin: 0; }
+.settings-form .field > .check { grid-column: 1 / -1; display: flex; gap: 0.45rem; align-items: center; }
+.settings-form .field > .check + .hint { grid-column: 1 / -1; }
+.settings-form .control { display: flex; align-items: center; gap: 0.5rem; }
+.settings-form input.num { min-width: 0; width: 8rem; }
+.settings-form .field.bad input, .settings-form .field.bad select { border-color: var(--crit); }
+select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 4px; padding: 0.38rem 0.5rem; }
+.unit { color: var(--ink-2); font-size: 0.9rem; }
+.syslog-test { margin: 1.6rem 0 1rem; display: flex; gap: 0.8rem; align-items: baseline; flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .settings-form .field { grid-template-columns: 1fr; }
+  .settings-form .field > .hint { grid-column: 1; }
+}
+
 /* ---- signed-in user, messages, footer ---- */
 .masthead nav { margin-right: auto; }
 .who { display: flex; align-items: baseline; gap: 0.9rem; font-size: 0.93rem; }

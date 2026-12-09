@@ -34,15 +34,24 @@ def create_app(config_name: str = "default") -> Flask:
     dbm.init_pool(app)
     dbm.migrate(app)
 
+    from app.services import settings
+    from app.services.syslog_service import apply_syslog
+    settings.on_change(apply_syslog)
+    settings.load(force=True)              # also turns syslog on
+    if not app.config.get("SECRET_KEY"):
+        app.config["SECRET_KEY"] = settings.flask_secret_key()
+
     from app.services.session_service import init_db_sessions
     init_db_sessions(app)
     limiter.init_app(app)
 
     from app.routes.auth import auth_bp, init_auth
     from app.routes.main import main_bp
+    from app.routes.settings import settings_bp
     init_auth(app)
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
+    app.register_blueprint(settings_bp)
 
     _register_filters(app)
     _register_errors(app)
@@ -56,7 +65,7 @@ def create_app(config_name: str = "default") -> Flask:
 
     if app.config["RUN_POLLER"]:
         from app.services.poller import start_in_thread
-        start_in_thread(app)
+        start_in_thread()
 
     logger.info("STARTUP version=%s schema=%s auth=%s poller=%s", __version__,
                 app.config["DATABASE_SCHEMA"], app.config.get("AUTH_DB_SCHEMA") or "OFF",

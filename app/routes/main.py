@@ -7,24 +7,22 @@ from __future__ import annotations
 
 import csv
 import io
-import ipaddress
 import logging
-import re
 from datetime import datetime, timezone
 
-from flask import (Blueprint, Response, abort, current_app, flash, g, jsonify, redirect,
+from flask import (Blueprint, Response, abort, flash, g, jsonify, redirect,
                    render_template, request, url_for)
 
 from app import db as dbm
 from app.routes.auth import admin_required
+from app.services import settings
+from app.util import valid_address
 
 main_bp = Blueprint("main", __name__)
 audit = logging.getLogger("portpatrol.audit")
 
 RANGES = [(1, "Last hour"), (6, "6 hours"), (24, "24 hours"), (168, "7 days")]
 METER_MIN, METER_MAX = -15.0, 0.0        # dBm span drawn by the receive-level meter
-_HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-                      r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 _COMMUNITY_MAX = 64
 IMPORT_MAX_ROWS = 2000
 _HEADER_WORDS = {"ip", "ip address", "address", "host", "hostname", "switch"}
@@ -53,7 +51,7 @@ def switch_state(s):
 def optic_state(o):
     if o["los"]:
         return "down", "No light"
-    if o["rx_dbm"] is not None and o["rx_dbm"] < current_app.config["RX_MIN_DBM"]:
+    if o["rx_dbm"] is not None and o["rx_dbm"] < settings.get("rx_min_dbm"):
         return "down", "Below floor"
     return "ok", ""
 
@@ -65,8 +63,9 @@ def meter_filter(value):
 
 @main_bp.app_context_processor
 def _shared():
-    return {"rx_min": current_app.config["RX_MIN_DBM"],
-            "poll_interval": current_app.config["POLL_INTERVAL"],
+    values = settings.for_display()
+    return {"rx_min": values["rx_min_dbm"],
+            "poll_interval": values["poll_interval"],
             "switch_state": switch_state, "optic_state": optic_state,
             "meter_min": METER_MIN, "meter_max": METER_MAX,
             "can_manage": bool((g.get("current_user") or {}).get("is_app_admin"))}
@@ -83,7 +82,7 @@ def latest_optics(switch_id=None):
         " WHERE o.ts > now() - make_interval(secs => %s)"
         "   AND (%s::int IS NULL OR p.switch_id = %s)"
         " ORDER BY o.port_id, o.ts DESC",
-        (current_app.config["POLL_INTERVAL"] * 5, switch_id, switch_id))
+        (settings.get("poll_interval") * 5, switch_id, switch_id))
 
 
 ERROR_SUMS = (
@@ -151,11 +150,11 @@ def switch_page(switch_id):
 @main_bp.get("/api/switch/<int:switch_id>/history")
 def history(switch_id):
     """Chart data for one switch, averaged or summed into at most ~120 time buckets."""
-    cfg = current_app.config
+    cfg = settings.load()
     if not dbm.query("SELECT 1 FROM switches WHERE id = %s", (switch_id,)):
         abort(404)
-    hours = min(max(request.args.get("hours", 24, type=int), 1), 24 * cfg["RETENTION_DAYS"])
-    bucket = max(cfg["POLL_INTERVAL"], hours * 3600 // 120)
+    hours = min(max(request.args.get("hours", 24, type=int), 1), 24 * cfg["retention_days"])
+    bucket = max(cfg["poll_interval"], hours * 3600 // 120)
 
     optic_rows = dbm.query(
         "SELECT p.id, p.name, p.alias, p.optic_part, p.if_index,"
@@ -192,20 +191,11 @@ def history(switch_id):
 
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     return jsonify({"from": now_ms - hours * 3600 * 1000, "to": now_ms,
-                    "bucket_ms": bucket * 1000, "rx_min": cfg["RX_MIN_DBM"],
+                    "bucket_ms": bucket * 1000, "rx_min": cfg["rx_min_dbm"],
                     "optics": optics, "errors": errors[:6], "error_ports": len(errors)})
 
 
 # ---- the list of switches ---------------------------------------------------------------
-
-def _valid_address(value: str) -> bool:
-    """IPv4 address or DNS name (the SNMP transport is UDP over IPv4)."""
-    try:
-        ipaddress.IPv4Address(value)
-        return True
-    except ValueError:
-        return bool(_HOST_RE.match(value)) and not value.replace(".", "").isdigit()
-
 
 @main_bp.get("/switches")
 def switches_page():
@@ -225,7 +215,7 @@ def _community_ok(community) -> bool:
 def switch_add():
     ip = request.form.get("ip", "").strip()
     community = request.form.get("community", "").strip() or None
-    if not _valid_address(ip):
+    if not valid_address(ip):
         flash("Enter an IP address or hostname.", "error")
         return redirect(url_for("main.switches_page"))
     if not _community_ok(community):
@@ -267,7 +257,7 @@ def _parse_import(text: str):
         if line_no == 1 and ip.lower() in _HEADER_WORDS:
             continue
         community = (cells[1] if len(cells) > 1 else "") or None
-        if not _valid_address(ip):
+        if not valid_address(ip):
             problems.append((line_no, "not an IP address or hostname"))
         elif not _community_ok(community):
             problems.append((line_no, "community string must be 1 to %d printable characters"

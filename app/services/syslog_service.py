@@ -1,10 +1,13 @@
 """
 Logging: everything goes on the "portpatrol" logger (and its children
 portpatrol.audit / .auth / .poller / .db). It always writes to stderr (the
-systemd journal under gunicorn) and, when SYSLOG_ENABLED, to syslog:
+systemd journal under gunicorn) and, when syslog is on (Settings page), to syslog:
 
-  SYSLOG_HOST empty -> the local /dev/log socket
-  SYSLOG_HOST set   -> SYSLOG_PROTOCOL (udp, or tcp) to SYSLOG_HOST:SYSLOG_PORT
+  syslog server empty -> the local /dev/log socket
+  syslog server set   -> udp or tcp to server:port
+
+The syslog settings live in the database (Settings page) and are applied by
+apply_syslog whenever they change, in every process.
 
 Audit lines (portpatrol.audit) carry an event word first (LOGIN, SWITCH_ADD,
 SWITCH_DOWN, ...) and key=value fields after it. Never log a password, an
@@ -80,47 +83,65 @@ class TcpSyslogHandler(logging.handlers.SysLogHandler):
 
 
 def configure_logging(app) -> None:
+    """stderr (the journal) now. The syslog handler is added by apply_syslog
+    once the settings can be read from the database, and replaced whenever
+    an admin changes them on the Settings page."""
     log = logging.getLogger("portpatrol")
     log.setLevel(logging.DEBUG if app.debug else logging.INFO)
     log.propagate = False
     for h in list(log.handlers):
         log.removeHandler(h)
         h.close()
-
     stream = logging.StreamHandler(sys.stderr)
     stream.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     log.addHandler(stream)
 
-    cfg = app.config
-    if not cfg.get("SYSLOG_ENABLED", True):
+
+_syslog = {"handler": None, "target": None}
+
+
+def _open(target):
+    """A syslog handler for (host, port, protocol, facility), or None."""
+    host, port, protocol, facility_name = target
+    facility = _FACILITIES.get(facility_name, logging.handlers.SysLogHandler.LOG_LOCAL0)
+    if host:
+        if protocol == "tcp":
+            return TcpSyslogHandler((host, port), facility)
+        return logging.handlers.SysLogHandler(address=(host, port), facility=facility,
+                                              socktype=socket.SOCK_DGRAM)
+    for addr in ("/dev/log", "/var/run/syslog"):
+        try:
+            return logging.handlers.SysLogHandler(address=addr, facility=facility)
+        except OSError:
+            continue
+    return None
+
+
+def apply_syslog(values: dict) -> None:
+    """Settings listener: (re)build the syslog handler when its settings change."""
+    log = logging.getLogger("portpatrol")
+    target = ((values["syslog_host"], values["syslog_port"], values["syslog_protocol"],
+               values["syslog_facility"]) if values["syslog_enabled"] else None)
+    if target == _syslog["target"]:
         return
-    facility = _FACILITIES.get((cfg.get("SYSLOG_FACILITY") or "").lower(),
-                               logging.handlers.SysLogHandler.LOG_LOCAL0)
-    host = (cfg.get("SYSLOG_HOST") or "").strip()
-    try:
-        if host:
-            address = (host, int(cfg.get("SYSLOG_PORT") or 514))
-            if (cfg.get("SYSLOG_PROTOCOL") or "udp") == "tcp":
-                handler = TcpSyslogHandler(address, facility)
-            else:
-                handler = logging.handlers.SysLogHandler(address=address, facility=facility,
-                                                         socktype=socket.SOCK_DGRAM)
-        else:
-            handler = None
-            for addr in ("/dev/log", "/var/run/syslog"):
-                try:
-                    handler = logging.handlers.SysLogHandler(address=addr, facility=facility)
-                    break
-                except OSError:
-                    continue
-            if handler is None:
-                log.info("syslog: no local socket; logging to stderr only")
-                return
-    except OSError as exc:
-        log.warning("syslog: could not open handler: %s", exc)
-        return
-    handler.setFormatter(logging.Formatter("PortPatrol: %(levelname)s %(name)s: %(message)s"))
-    log.addHandler(handler)
-    log.info("syslog: sending to %s", "%s:%s/%s" % (host, cfg.get("SYSLOG_PORT") or 514,
-                                                     cfg.get("SYSLOG_PROTOCOL") or "udp")
-             if host else "the local syslog socket")
+    old = _syslog["handler"]
+    handler = None
+    if target is not None:
+        try:
+            handler = _open(target)
+        except OSError as exc:
+            log.warning("syslog: could not open handler: %s", exc)
+        if handler is not None:
+            handler.setFormatter(logging.Formatter("PortPatrol: %(levelname)s %(name)s: %(message)s"))
+            log.addHandler(handler)
+    if old is not None:
+        log.removeHandler(old)
+        old.close()
+    _syslog.update(handler=handler, target=target)
+    if target is None:
+        log.info("syslog: off (service journal only)")
+    elif handler is None:
+        log.info("syslog: no local socket; service journal only")
+    else:
+        log.info("syslog: sending to %s", "%s:%s/%s" % target[:3] if target[0]
+                 else "this server's syslog")

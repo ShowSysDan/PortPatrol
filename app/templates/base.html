@@ -14,6 +14,7 @@
     <nav aria-label="Main">
       <a href="{{ url_for('main.dashboard') }}" {% if request.endpoint == 'main.dashboard' %}aria-current="page"{% endif %}>Overview</a>
       <a href="{{ url_for('main.switches_page') }}" {% if request.endpoint == 'main.switches_page' %}aria-current="page"{% endif %}>Switches</a>
+      {% if can_manage %}<a href="{{ url_for('settings.settings_page') }}" {% if request.endpoint == 'settings.settings_page' %}aria-current="page"{% endif %}>Settings</a>{% endif %}
     </nav>
     {% if auth_enabled and current_user %}
     <div class="who">
