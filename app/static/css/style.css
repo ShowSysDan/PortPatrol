@@ -1,4 +1,4 @@
-/* Switchwatch. One typeface (Bahnschrift, the DIN-style face that ships with
+/* PortPatrol. One typeface (Bahnschrift, the DIN-style face that ships with
    Windows), no cards: each switch is a ruled section, like a label strip. */
 
 :root {
@@ -175,4 +175,26 @@ button.danger { color: var(--crit-text); }
   .switch-head h1, .switch-head h2 { font-size: 1.7rem; }
   input { min-width: 0; width: 100%; }
   .optics .meter-cell, .optics thead th:nth-child(2) { display: none; }   /* numbers over meter on phones */
+}
+
+/* ---- signed-in user, messages, footer ---- */
+.masthead nav { margin-right: auto; }
+.who { display: flex; align-items: baseline; gap: 0.9rem; font-size: 0.93rem; }
+.who form { margin: 0; }
+.badge { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; border: 1px solid currentColor; border-radius: 3px; padding: 0 0.3rem; opacity: 0.8; }
+button.on-band { color: var(--band-ink); }
+.flash { margin: 0 0 1rem; padding: 0.5rem 0.8rem; border-left: 3px solid var(--accent-rule); max-width: 75ch; }
+.flash-error { border-left-color: var(--crit); }
+.foot { max-width: 1180px; margin: 0 auto; padding: 0 clamp(1rem, 4vw, 2.5rem) 2rem; color: var(--ink-2); font-size: 0.8rem; }
+
+/* ---- sign-in page ---- */
+.login { max-width: 22rem; margin: 12vh auto 0; padding: 1.5rem; border-top: 3px solid var(--accent-rule); }
+.brand-big { font-size: 2rem; font-weight: 700; font-stretch: 82%; margin: 0; }
+.login-form { display: grid; gap: 1rem; margin: 1.4rem 0 1rem; }
+.login-form label { display: grid; gap: 0.25rem; font-size: 0.93rem; }
+.login-form input { min-width: 0; width: 100%; }
+
+@media (max-width: 600px) {
+  .masthead { flex-wrap: wrap; }
+  .who { width: 100%; justify-content: space-between; }
 }

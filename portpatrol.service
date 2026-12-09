@@ -1,0 +1,31 @@
+# Reference copy only: install.sh writes /etc/systemd/system/portpatrol.service
+# with the real user, directory and bind address.
+[Unit]
+Description=PortPatrol switch port and optics monitor
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=YOUR_USER
+Group=YOUR_USER
+WorkingDirectory=/home/YOUR_USER/PortPatrol
+EnvironmentFile=/home/YOUR_USER/PortPatrol/.env
+ExecStart=/home/YOUR_USER/PortPatrol/venv/bin/gunicorn \
+    --workers 1 \
+    --threads 4 \
+    --bind 0.0.0.0:5070 \
+    --timeout 120 \
+    --access-logfile - \
+    --error-logfile - \
+    run:app
+Restart=always
+RestartSec=10s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=portpatrol
+
+[Install]
+WantedBy=multi-user.target

@@ -4,7 +4,7 @@
 {% block content %}
 <p class="lede">
   {% if not switches %}
-    No switches yet. <a href="{{ url_for('switches_page') }}">Add a switch</a> to start polling.
+    No switches yet. <a href="{{ url_for('main.switches_page') }}">Add a switch</a> to start polling.
   {% else %}
     {{ summary.switches }} switch{{ '' if summary.switches == 1 else 'es' }}.
     {% if summary.down %}<strong>{{ summary.down }} not responding.</strong>{% else %}All responding.{% endif %}
@@ -18,7 +18,7 @@
 {% set data = by_switch[s.id] %}
 <section class="switch">
   <div class="switch-head">
-    <h2><a href="{{ url_for('switch_page', switch_id=s.id) }}">{{ s.name or s.ip }}</a></h2>
+    <h2><a href="{{ url_for('main.switch_page', switch_id=s.id) }}">{{ s.name or s.ip }}</a></h2>
     <div class="switch-status">
       {{ status(state, label) }}
       <span class="when">{% if state == 'down' %}{% if s.last_ok_at %}last answered {{ s.last_ok_at|ago }}{% else %}has never answered{% endif %}{% elif state == 'ok' %}polled {{ s.last_ok_at|ago }}{% endif %}</span>
@@ -31,7 +31,7 @@
   </p>
 
   {% if state == 'down' %}
-    <p class="note">{{ s.last_error }}. Check that SNMP is enabled, the community string is right and this computer may query the switch.</p>
+    <p class="note">{{ s.last_error }}. Check that SNMP is enabled, the community string is right and this server may query the switch.</p>
   {% endif %}
 
   <div class="switch-body">
@@ -58,7 +58,7 @@
           {% endfor %}
         </tbody>
       </table></div>
-      {% if data.errors|length > 8 %}<p class="hint">{{ data.errors|length - 8 }} more on the <a href="{{ url_for('switch_page', switch_id=s.id) }}">switch page</a>.</p>{% endif %}
+      {% if data.errors|length > 8 %}<p class="hint">{{ data.errors|length - 8 }} more on the <a href="{{ url_for('main.switch_page', switch_id=s.id) }}">switch page</a>.</p>{% endif %}
       {% else %}<p class="empty">None.</p>{% endif %}
     </div>
   </div>

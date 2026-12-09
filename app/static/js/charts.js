@@ -1,6 +1,6 @@
-/* Switchwatch charts: small hand-drawn SVG charts with no outside libraries,
+/* PortPatrol charts: small hand-drawn SVG charts with no outside libraries,
    so the pages work on a network with no internet access. */
-window.Switchwatch = (function () {
+window.PortPatrol = (function () {
   "use strict";
   var NS = "http://www.w3.org/2000/svg";
 

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import status, optics_table with context %}
-{% block title %}{{ s.name or s.ip }} | Switchwatch{% endblock %}
+{% block title %}{{ s.name or s.ip }} | PortPatrol{% endblock %}
 {% block content %}
 {% set state, label = switch_state(s) %}
 <section class="switch switch-detail">
@@ -16,7 +16,7 @@
     {% if s.description %}<span>{{ s.description }}</span>{% endif %}
   </p>
   {% if state == 'down' %}
-    <p class="note">{{ s.last_error }}. Check that SNMP is enabled, the community string is right and this computer may query the switch.</p>
+    <p class="note">{{ s.last_error }}. Check that SNMP is enabled, the community string is right and this server may query the switch.</p>
   {% endif %}
 
   <h2>Optics now</h2>
@@ -25,7 +25,7 @@
 
   <nav class="ranges" aria-label="Time range for the charts">
     {% for h, text in ranges %}
-    <a href="{{ url_for('switch_page', switch_id=s.id, hours=h, all=('1' if show_all else none)) }}"
+    <a href="{{ url_for('main.switch_page', switch_id=s.id, hours=h, all=('1' if show_all else none)) }}"
        {% if h == hours %}aria-current="true"{% endif %}>{{ text }}</a>
     {% endfor %}
   </nav>
@@ -39,9 +39,9 @@
   <h2>Ports</h2>
   <p class="hint">
     {% if show_all %}All {{ port_total }} interfaces.
-      <a href="{{ url_for('switch_page', switch_id=s.id, hours=hours) }}">Show only ports with errors or optics</a>
+      <a href="{{ url_for('main.switch_page', switch_id=s.id, hours=hours) }}">Show only ports with errors or optics</a>
     {% else %}{{ ports|length }} of {{ port_total }} interfaces: those with an optic or any errors on record.
-      <a href="{{ url_for('switch_page', switch_id=s.id, hours=hours, all=1) }}">Show all</a>
+      <a href="{{ url_for('main.switch_page', switch_id=s.id, hours=hours, all=1) }}">Show all</a>
     {% endif %}
   </p>
   {% if ports %}
@@ -70,9 +70,9 @@
 </section>
 {% endblock %}
 {% block scripts %}
-<script src="{{ url_for('static', filename='charts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
 <script>
-  Switchwatch.loadHistory("{{ url_for('history', switch_id=s.id) }}?hours={{ hours }}",
+  PortPatrol.loadHistory("{{ url_for('main.history', switch_id=s.id) }}?hours={{ hours }}",
     document.getElementById("optic-charts"), document.getElementById("error-charts"));
 </script>
 {% endblock %}

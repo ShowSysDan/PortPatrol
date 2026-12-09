@@ -1,9 +1,14 @@
--- Switchwatch schema. Safe to run repeatedly.
+-- PortPatrol schema, in DATABASE_SCHEMA (search_path is set to it by db.migrate).
+-- Runs on every start: every statement must stay IF NOT EXISTS.
+-- New column on an existing table: add it to the CREATE TABLE *and* an
+-- "ALTER TABLE ... ADD COLUMN IF NOT EXISTS" line below it, so fresh installs
+-- and upgrades end up identical.
+-- No semicolons inside comments or string literals.
 
 CREATE TABLE IF NOT EXISTS switches (
     id            SERIAL PRIMARY KEY,
     ip            TEXT NOT NULL UNIQUE,
-    community     TEXT,                       -- NULL = use the default community
+    community     TEXT,                       -- NULL = use SNMP_COMMUNITY
     name          TEXT,                       -- sysName reported by the switch
     description   TEXT,                       -- sysDescr (model and firmware)
     enabled       BOOLEAN NOT NULL DEFAULT TRUE,
@@ -39,12 +44,13 @@ CREATE INDEX IF NOT EXISTS error_samples_port_ts ON error_samples (port_id, ts);
 CREATE INDEX IF NOT EXISTS error_samples_ts ON error_samples (ts);
 
 -- Optical levels, one row per optic per poll.
+-- DOUBLE PRECISION, never REAL (REAL is 32-bit float4 in PostgreSQL).
 CREATE TABLE IF NOT EXISTS optic_samples (
     port_id  INTEGER NOT NULL REFERENCES ports (id) ON DELETE CASCADE,
     ts       TIMESTAMPTZ NOT NULL,
-    rx_dbm   REAL,
-    tx_dbm   REAL,
-    temp_c   REAL,
+    rx_dbm   DOUBLE PRECISION,
+    tx_dbm   DOUBLE PRECISION,
+    temp_c   DOUBLE PRECISION,
     los      BOOLEAN
 );
 CREATE INDEX IF NOT EXISTS optic_samples_port_ts ON optic_samples (port_id, ts);

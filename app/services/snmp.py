@@ -1,4 +1,8 @@
-"""Read-only SNMP v2c polling of one switch: name, ports, error counters, optics."""
+"""Read-only SNMP v2c polling of one switch: name, ports, error counters, optics.
+
+Pure SNMP: no database, no Flask. Settings (timeout, retries) are passed in by
+the poller. NETGEAR M4250 / M4350 optics OIDs; see README -> "What is read".
+"""
 import re
 
 from pysnmp.hlapi.v3arch.asyncio import (
@@ -11,7 +15,6 @@ from pysnmp.hlapi.v3arch.asyncio import (
     get_cmd,
 )
 
-import config
 
 # Standard MIBs
 OID_SYS_DESCR = "1.3.6.1.2.1.1.1.0"
@@ -33,14 +36,14 @@ OID_OPT_PART = "1.3.6.1.4.1.4526.10.43.1.19.1.6"
 TEMP_SCALE = 10.0
 POWER_SCALE = 1000.0
 
-_targets = {}
+_targets = {}     # (ip, timeout, retries) -> transport; one event loop (the poller's)
 
 
-async def _target(ip):
-    if ip not in _targets:
-        _targets[ip] = await UdpTransportTarget.create(
-            (ip, 161), timeout=config.SNMP_TIMEOUT, retries=config.SNMP_RETRIES)
-    return _targets[ip]
+async def _target(ip, timeout, retries):
+    key = (ip, timeout, retries)
+    if key not in _targets:
+        _targets[key] = await UdpTransportTarget.create((ip, 161), timeout=timeout, retries=retries)
+    return _targets[key]
 
 
 async def _get(engine, target, community, *oids):
@@ -75,14 +78,14 @@ def _number(value, scale=1.0):
     return float(match.group()) / scale if match else None
 
 
-async def poll_switch(engine, ip, community):
+async def poll_switch(engine, ip, community, timeout=3.0, retries=1):
     """One full poll. Raises RuntimeError if the switch does not answer.
 
     Returns {"name", "description",
              "ports":  {ifIndex: {"name", "alias", "link_up", "rx_errors", "tx_errors"}},
              "optics": {ifIndex: {"rx_dbm", "tx_dbm", "temp_c", "los", "part"}}}
     """
-    target = await _target(ip)
+    target = await _target(ip, timeout, retries)
     name, description = await _get(engine, target, community, OID_SYS_NAME, OID_SYS_DESCR)
 
     names = await _walk(engine, target, community, OID_IF_NAME)

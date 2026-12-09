@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in | PortPatrol</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="login-page">
+  <main class="login">
+    <p class="brand-big">PortPatrol</p>
+    <p class="hint">Switch port errors and optics</p>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+      <p class="flash flash-{{ category }}" role="status">{{ message }}</p>
+      {% endfor %}
+    {% endwith %}
+    {% if denied %}
+      <p class="note">{{ denied }}</p>
+      <form method="post" action="{{ url_for('auth.logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit">Sign out</button>
+      </form>
+    {% else %}
+    <form class="login-form" method="post" action="{{ url_for('auth.login_post') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ next }}">
+      <label>Username
+        <input name="username" autocomplete="username" autofocus required>
+      </label>
+      <label>Password
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <button type="submit">Sign in</button>
+      {% if auth_forgot_url %}<a class="hint" href="{{ auth_forgot_url }}" rel="noopener">Forgot password?</a>{% endif %}
+    </form>
+    <p class="hint">Same account as 321Theater and the other apps.</p>
+    {% endif %}
+    <p class="hint">v{{ config.PORTPATROL_VERSION }}</p>
+  </main>
+</body>
+</html>
