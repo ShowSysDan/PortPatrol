@@ -201,7 +201,7 @@ def dashboard():
             by_switch[row["switch_id"]]["optics"].append(row)
 
     # One card per switch: its figures, its weakest optics, and how bad it is
-    # (problems first: not responding, dark / low optic, new errors, then fine).
+    # (see rank below).
     cards = []
     for s in switches:
         d = by_switch[s["id"]]
@@ -211,9 +211,14 @@ def dashboard():
         recent = sum(1 for p in d["errors"] if p["recent"])
         weakest = sorted((o for o in d["optics"] if o["rx_dbm"] is not None or o["los"]),
                          key=lambda o: (not o["los"], o["rx_dbm"] if o["rx_dbm"] is not None else 0))[:3]
-        rank = (0 if state == "down" else 1 if bad_optics else 2 if recent else
-                4 if state == "idle" else 3)
-        cards.append({"s": s, "rank": rank, "spark": _spark(d["hours"]),
+        # Link problems first: optic trouble, new port errors, then the fine
+        # ones, then paused, and switches not answering SNMP last (switch
+        # uptime is watched by other tools, this page is about links).
+        rank = (4 if state == "down" else 0 if bad_optics else 1 if recent else
+                3 if state == "idle" else 2)
+        tone = ("idle" if state != "ok" else "down" if bad_optics else
+                "warn" if recent else "ok")
+        cards.append({"s": s, "rank": rank, "tone": tone, "spark": _spark(d["hours"]),
                       "optic_count": len(d["optics"]), "low_optics": len(bad_optics) - dark,
                       "dark_optics": dark, "erroring_now": recent,
                       "erroring_day": len(d["errors"]),

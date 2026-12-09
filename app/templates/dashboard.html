@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import status, sparkline, tile with context %}
+{% block body_class %}wide{% endblock %}
 {% block live %} data-live="{{ url_for('main.changes') }}"{% endblock %}
 {% block content %}
 <div data-live-region="overview">
@@ -8,7 +9,7 @@
 <div class="tiles">
   {% call tile('Switches responding', summary.responding ~ ' / ' ~ summary.polled,
                (summary.switches - summary.polled) ~ ' paused' if summary.switches > summary.polled else 'polled every ' ~ poll_interval ~ ' s',
-               'down' if summary.down else 'idle' if summary.responding < summary.polled else 'ok',
+               'idle' if summary.responding < summary.polled else 'ok',
                (summary.down ~ ' not responding') if summary.down
                else ((summary.polled - summary.responding) ~ ' waiting for first poll') if summary.responding < summary.polled
                else 'All responding') %}{% endcall %}
@@ -54,10 +55,10 @@
   {% for c in cards %}
   {% set s = c.s %}
   {% set state, label = switch_state(s) %}
-  <article class="card card-{{ 'down' if c.rank < 2 else 'warn' if c.rank == 2 else 'ok' if state == 'ok' else 'idle' }}">
+  <article class="card card-{{ c.tone }}">
     <header class="card-head">
       <h3><a href="{{ url_for('main.switch_page', switch_id=s.id) }}">{{ s.name or s.ip }}</a></h3>
-      {{ status(state, label) }}
+      {{ status('idle' if state == 'down' else state, label) }}
     </header>
     <p class="card-meta">
       <span>{{ s.ip }}</span>

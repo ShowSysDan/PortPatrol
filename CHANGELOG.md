@@ -6,6 +6,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.13.0] — 2026-12-09
+
+### Changed
+- **Overview uses the window's width** (up to 1800 px instead of 1180 px), so
+  more switch cards fit across. Other pages keep the narrower width.
+- **Switches not answering SNMP go to the bottom of the Overview** and are
+  shown in grey, not red: switch uptime is watched by other tools, this page
+  is about links. Card order: optic trouble (red), new port errors (amber),
+  fine (green), paused, not responding. The *Switches responding* tile is
+  grey, not red, when some don't answer.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.12.0] — 2026-12-09
 
 ### Changed
