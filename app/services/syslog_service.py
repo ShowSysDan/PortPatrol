@@ -6,6 +6,13 @@ systemd journal under gunicorn) and, when syslog is on (Settings page), to syslo
   syslog server empty -> the local /dev/log socket
   syslog server set   -> udp or tcp to server:port
 
+Every syslog line carries the app name "PortPatrol" in its header, so the
+receiver files it under PortPatrol and not under the first word of the text:
+
+  rfc5424 (default) <PRI>1 2026-12-09T14:03:07.123Z host PortPatrol 1234 - - INFO portpatrol.audit: LOGIN ...
+  rfc3164           <PRI>Dec  9 14:03:07 host PortPatrol[1234]: INFO portpatrol.audit: LOGIN ...
+  local /dev/log    <PRI>PortPatrol[1234]: INFO ...   (the local daemon adds time and host)
+
 The syslog settings live in the database (Settings page) and are applied by
 apply_syslog whenever they change, in every process.
 
@@ -15,13 +22,54 @@ SNMP community string, a session id or a database URL.
 """
 import logging
 import logging.handlers
+import os
 import socket
 import sys
 import time
+from datetime import datetime, timezone
+
+APP_NAME = "PortPatrol"
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 _FACILITIES = {name: getattr(logging.handlers.SysLogHandler, "LOG_" + name.upper())
                for name in ("local0", "local1", "local2", "local3", "local4",
                             "local5", "local6", "local7", "user", "daemon")}
+
+
+def _header_safe(text: str, limit: int) -> str:
+    """A syslog header field: printable ASCII, no spaces, at most limit chars."""
+    out = "".join(c for c in text if 33 <= ord(c) <= 126)[:limit]
+    return out or "-"
+
+
+class SyslogFormatter(logging.Formatter):
+    """Everything after <PRI>: a header naming the app, then the line.
+
+    style: "rfc5424", "rfc3164", or "local" (the /dev/log socket: just the
+    PortPatrol[pid]: tag, the local daemon stamps time and host itself)."""
+
+    BODY = "%(levelname)s %(name)s: %(message)s"
+
+    def __init__(self, style: str = "rfc5424"):
+        super().__init__(self.BODY)
+        self.style = style
+        self.hostname = _header_safe(socket.gethostname(), 255)
+
+    def format(self, record):
+        body = super().format(record).replace("\n", " ")
+        pid = os.getpid()
+        if self.style == "rfc5424":
+            ts = datetime.fromtimestamp(record.created, timezone.utc)
+            stamp = ts.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (ts.microsecond // 1000)
+            return "1 %s %s %s %d - - %s" % (stamp, self.hostname, APP_NAME, pid, body)
+        tag = "%s[%d]: " % (APP_NAME, pid)
+        if self.style == "rfc3164":
+            t = time.localtime(record.created)
+            stamp = "%s %2d %02d:%02d:%02d" % (_MONTHS[t.tm_mon - 1], t.tm_mday,
+                                               t.tm_hour, t.tm_min, t.tm_sec)
+            return "%s %s %s%s" % (stamp, self.hostname.split(".")[0], tag, body)
+        return tag + body
 
 
 class TcpSyslogHandler(logging.handlers.SysLogHandler):
@@ -61,7 +109,7 @@ class TcpSyslogHandler(logging.handlers.SysLogHandler):
     def emit(self, record):
         try:
             prio = self.encodePriority(self.facility, self.mapPriority(record.levelname))
-            msg = ("<%d>%s\n" % (prio, self.format(record).replace("\n", " "))).encode("utf-8")
+            msg = ("<%d>%s\n" % (prio, self.format(record))).encode("utf-8")
             with self.lock:
                 for _attempt in (1, 2):
                     if self.socket is None:
@@ -101,19 +149,25 @@ _syslog = {"handler": None, "target": None}
 
 
 def _open(target):
-    """A syslog handler for (host, port, protocol, facility), or None."""
-    host, port, protocol, facility_name = target
+    """A syslog handler for (host, port, protocol, facility, format), or None."""
+    host, port, protocol, facility_name, fmt = target
     facility = _FACILITIES.get(facility_name, logging.handlers.SysLogHandler.LOG_LOCAL0)
     if host:
         if protocol == "tcp":
-            return TcpSyslogHandler((host, port), facility)
-        return logging.handlers.SysLogHandler(address=(host, port), facility=facility,
-                                              socktype=socket.SOCK_DGRAM)
+            handler = TcpSyslogHandler((host, port), facility)
+        else:
+            handler = logging.handlers.SysLogHandler(address=(host, port), facility=facility,
+                                                     socktype=socket.SOCK_DGRAM)
+            handler.append_nul = False         # a trailing NUL shows up as junk remotely
+        handler.setFormatter(SyslogFormatter(fmt))
+        return handler
     for addr in ("/dev/log", "/var/run/syslog"):
         try:
-            return logging.handlers.SysLogHandler(address=addr, facility=facility)
+            handler = logging.handlers.SysLogHandler(address=addr, facility=facility)
         except OSError:
             continue
+        handler.setFormatter(SyslogFormatter("local"))
+        return handler
     return None
 
 
@@ -121,7 +175,8 @@ def apply_syslog(values: dict) -> None:
     """Settings listener: (re)build the syslog handler when its settings change."""
     log = logging.getLogger("portpatrol")
     target = ((values["syslog_host"], values["syslog_port"], values["syslog_protocol"],
-               values["syslog_facility"]) if values["syslog_enabled"] else None)
+               values["syslog_facility"], values["syslog_format"])
+              if values["syslog_enabled"] else None)
     if target == _syslog["target"]:
         return
     old = _syslog["handler"]
@@ -132,7 +187,6 @@ def apply_syslog(values: dict) -> None:
         except OSError as exc:
             log.warning("syslog: could not open handler: %s", exc)
         if handler is not None:
-            handler.setFormatter(logging.Formatter("PortPatrol: %(levelname)s %(name)s: %(message)s"))
             log.addHandler(handler)
     if old is not None:
         log.removeHandler(old)
@@ -143,5 +197,5 @@ def apply_syslog(values: dict) -> None:
     elif handler is None:
         log.info("syslog: no local socket; service journal only")
     else:
-        log.info("syslog: sending to %s", "%s:%s/%s" % target[:3] if target[0]
-                 else "this server's syslog")
+        log.info("syslog: sending to %s", "%s:%s/%s (%s)" % (target[:3] + target[4:])
+                 if target[0] else "this server's syslog")

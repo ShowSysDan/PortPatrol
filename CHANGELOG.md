@@ -6,6 +6,30 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.4.0] — 2026-12-09
+
+### Fixed
+- **Syslog lines now carry the app name.** Lines went out as
+  `<PRI>PortPatrol: ...` with no syslog header, so a syslog server had no
+  app-name field to read and filed them under whatever it guessed (often
+  the first word, or blank). Every line now has a proper header naming
+  `PortPatrol`, plus a timestamp and this server's hostname:
+  RFC 5424 `<PRI>1 <time> <host> PortPatrol <pid> - - ...` by default, or
+  RFC 3164 `<PRI><time> <host> PortPatrol[<pid>]: ...`. The local
+  `/dev/log` socket gets `PortPatrol[<pid>]:` (the local daemon adds time
+  and host).
+- UDP syslog no longer appends a trailing NUL byte to each line.
+
+### Added
+- **Message format** setting (Settings → Syslog): `rfc5424` (default) or
+  `rfc3164`, for syslog servers that only parse the classic format.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+Then *Send a test line to syslog* and check the line shows app PortPatrol
+on the syslog server.
+
+---
+
 ## [1.3.0] — 2026-12-09
 
 ### Added
