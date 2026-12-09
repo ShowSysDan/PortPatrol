@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
   {% block head %}{% endblock %}
 </head>
-<body>
+<body{% if self.body_class() %} class="{% block body_class %}{% endblock %}"{% endif %}>
   <header class="masthead">
     <a class="brand" href="{{ url_for('main.dashboard') }}"><img src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="30" height="30">PortPatrol</a>
     <nav aria-label="Main">

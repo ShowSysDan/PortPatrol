@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.12.0**
+Current version: **1.13.0**
 
 ---
 
@@ -15,7 +15,7 @@ Current version: **1.12.0**
 
 | Page | Summary |
 |---|---|
-| **Overview** | A dashboard. Four tiles across the top: switches responding, ports with new errors (with a 24-hour error trend), optics below the floor and dark optics. Then the *Top issues* box (the problems you set to critical or warning in Settings, critical first, up to 10). Then a card per switch, problems first: status, errors in 24 h, ports erroring now, optics low / dark, an hourly error trend and its three weakest optics on a meter. Click a switch for its charts and full tables |
+| **Overview** | A dashboard, using the full window width (up to 1800 px). Four tiles across the top: switches responding, ports with new errors (with a 24-hour error trend), optics below the floor and dark optics. Then the *Top issues* box (the problems you set to critical or warning in Settings, critical first, up to 10). Then a card per switch, link problems first (optic trouble, then new port errors, then fine, then paused, then switches not answering SNMP, which are shown in grey: switch uptime is watched by other tools): status, errors in 24 h, ports erroring now, optics low / dark, an hourly error trend and its three weakest optics on a meter. Click a switch for its charts and full tables |
 | **Switch page** | Optical level history and new-errors-over-time charts for the last hour, 6 hours, 24 hours or 7 days, plus a port table |
 | **Switches** | The polled switches, sortable by name, address or status (click the column heading). Admins add (one at a time or many from a CSV file), pause or remove them |
 | **Settings** | Admins only: SNMP community and timing, alarm thresholds, history retention, syslog server |
