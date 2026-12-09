@@ -10,23 +10,19 @@
   <ol>
     {% for i in issues %}
     <li>
-      <span class="status status-{{ 'down' if i.rank[0] < 3 else 'warn' }}">
-        <svg viewBox="0 0 16 16" aria-hidden="true">{% if i.rank[0] < 3 %}<path d="M4 4l8 8M12 4l-8 8"/>{% else %}<path d="M8 3v6M8 12.5v.5"/>{% endif %}</svg>
+      <span class="status status-{{ 'down' if i.rank[0] < 2 else 'warn' }}">
+        <svg viewBox="0 0 16 16" aria-hidden="true">{% if i.rank[0] < 2 %}<path d="M4 4l8 8M12 4l-8 8"/>{% else %}<path d="M8 3v6M8 12.5v.5"/>{% endif %}</svg>
         {{ i.what }}
       </span>
       <a class="where" href="{{ url_for('main.switch_page', switch_id=i.switch_id) }}">{{ i.where }}{% if i.port %} <span class="port">port {{ i.port }}</span>{% endif %}</a>
       {% if i.alias %}<span class="alias">{{ i.alias }}</span>{% endif %}
-      <span class="detail">
-        {%- if i.rank[0] == 0 -%}
-          {{ i.detail }}{% if i.never %}, has never answered{% else %}, last answered {{ i.since|ago }}{% endif %}
-        {%- elif i.detail %}{{ i.detail }}{% endif -%}
-      </span>
+      <span class="detail">{{ i.detail or '' }}</span>
     </li>
     {% endfor %}
   </ol>
   {% if more_issues %}<p class="hint">And {{ more_issues }} more below.</p>{% endif %}
   {% else %}
-  <p>{{ status('ok', 'Nothing needs attention') }} <span class="hint">Every switch is responding, no optic is under the {{ rx_min|int }} dBm floor and no port has logged new errors in the last 15 minutes.</span></p>
+  <p>{{ status('ok', 'Nothing needs attention') }} <span class="hint">No optic is dark or under the {{ rx_min|int }} dBm floor and no port has logged new errors in the last 15 minutes.</span></p>
   {% endif %}
 </section>
 {% endif %}

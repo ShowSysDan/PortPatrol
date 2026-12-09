@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.8.0**
+Current version: **1.8.1**
 
 ---
 
@@ -15,7 +15,7 @@ Current version: **1.8.0**
 
 | Page | Summary |
 |---|---|
-| **Overview** | A *Top issues* box first: switches not responding, optics with no light, optics below the floor (furthest below first) and ports with new errors in the last 15 minutes (most first), up to 10, each linking to its switch. Then every switch by name, whether it is responding, its optics (receive / transmit dBm, temperature) and the ports that logged new errors in the last 24 hours |
+| **Overview** | A *Top issues* box first, link and fiber problems only: optics with no light, optics below the floor (furthest below first) and ports with new errors in the last 15 minutes (most first), up to 10, each linking to its switch. Then every switch by name, whether it is responding, its optics (receive / transmit dBm, temperature) and the ports that logged new errors in the last 24 hours |
 | **Switch page** | Optical level history and new-errors-over-time charts for the last hour, 6 hours, 24 hours or 7 days, plus a port table |
 | **Switches** | The polled switches, sortable by name, address or status (click the column heading). Admins add (one at a time or many from a CSV file), pause or remove them |
 | **Settings** | Admins only: SNMP community and timing, alarm thresholds, history retention, syslog server |
