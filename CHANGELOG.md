@@ -6,6 +6,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.0] — 2026-12-09
+
+### Added
+- **Top issues box** at the top of the Overview: what needs looking at now,
+  worst first: switches not responding (with the error and when they last
+  answered), optics with no light, optics below the floor (furthest below
+  first, with how many dB under), then ports with new errors in the last
+  15 minutes (most first, with the 24-hour total). Up to 10, with a count
+  and "and N more below". Each links to its switch page. Shows *Nothing
+  needs attention* when all is well. Updates live with the rest of the page.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.6.0] — 2026-12-09
 
 ### Added

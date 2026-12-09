@@ -80,6 +80,27 @@ main { max-width: 1180px; margin: 0 auto; padding: 1.4rem clamp(1rem, 4vw, 2.5re
 .lede { font-size: 1.2rem; max-width: 62ch; margin: 0.4rem 0 2rem; color: var(--ink-2); }
 .lede strong { color: var(--ink); font-weight: 600; }
 
+/* ---- top issues (Overview) ---- */
+.issues { border: 1px solid var(--line); border-left: 4px solid var(--crit); background: var(--surface); padding: 0.8rem 1.1rem 0.9rem; margin: 0.4rem 0 1.4rem; }
+.issues.issues-clear { border-left-color: var(--good-text); }
+.issues h2 { margin: 0 0 0.4rem; font-size: 1.15rem; font-weight: 700; }
+.issues h2 .count { display: inline-block; min-width: 1.5em; padding: 0 0.4em; border-radius: 0.75em; background: var(--crit); color: #fff; font-size: 0.85rem; text-align: center; vertical-align: 0.1em; }
+.issues ol { list-style: none; margin: 0; padding: 0; }
+.issues li { display: grid; grid-template-columns: 11.5rem minmax(0, auto) minmax(0, 1fr); gap: 0.1rem 1rem; align-items: baseline; padding: 0.4rem 0; border-top: 1px solid var(--line); }
+.issues li:first-child { border-top: 0; }
+.issues .where { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.issues .where .port { font-weight: 400; }
+.issues .alias { margin-left: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issues .detail { grid-column: 2 / -1; color: var(--ink-2); font-size: 0.9rem; }
+.issues .detail:empty { display: none; }
+.issues p { margin: 0.2rem 0 0; }
+.status-warn { color: var(--ink); }
+.status-warn svg { color: var(--warn); stroke-width: 3; }
+@media (max-width: 640px) {
+  .issues li { grid-template-columns: minmax(0, 1fr); }
+  .issues .detail { grid-column: auto; }
+}
+
 /* ---- a switch ---- */
 .switch { border-top: 2px solid var(--ink); padding: 0.9rem 0 2.2rem; }
 .switch-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.4rem 1.5rem; }
