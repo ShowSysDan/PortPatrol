@@ -215,6 +215,10 @@ select { font: inherit; color: inherit; background: var(--surface); border: 1px 
 button.on-band { color: var(--band-ink); }
 .flash { margin: 0 0 1rem; padding: 0.5rem 0.8rem; border-left: 3px solid var(--accent-rule); max-width: 75ch; }
 .flash-error { border-left-color: var(--crit); }
+.live-status { margin-left: 1rem; }
+.live-status::before { content: ""; display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.35rem; border-radius: 50%; background: var(--good-text); vertical-align: 0.05rem; }
+.live-status.problem { color: var(--crit-text); }
+.live-status.problem::before { background: var(--warn); }
 .foot { max-width: 1180px; margin: 0 auto; padding: 0 clamp(1rem, 4vw, 2.5rem) 2rem; color: var(--ink-2); font-size: 0.8rem; }
 
 /* ---- sign-in page ---- */

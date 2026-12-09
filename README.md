@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.5.0**
+Current version: **1.6.0**
 
 ---
 
@@ -23,6 +23,14 @@ Current version: **1.5.0**
 Charts are hand-drawn SVG with no outside libraries, so the pages work on a
 network with no internet access.
 
+Overview, Switches and the switch pages **update themselves**: every 10
+seconds the page asks `/api/changes` whether anything changed (a poll
+finished, a switch was added, paused or removed) and, if so, redraws its
+tables, status and charts in place, without a reload. A half-typed form, an
+open panel or a button you have focused is left alone. The footer shows
+*Live, updated <time>*, or *Live updates paused* while the server or database
+can't be reached. A tab in the background stops checking until you return to it.
+
 ---
 
 ## Project structure
@@ -37,7 +45,7 @@ PortPatrol/
 │   ├── extensions.py            # Flask-Limiter
 │   ├── routes/
 │   │   ├── auth.py              # /login, /logout, sign-in + CSRF hooks, admin_required
-│   │   ├── main.py              # Pages, /api/switch/<id>/history, switch list changes + CSV import
+│   │   ├── main.py              # Pages, /api/changes, /api/switch/<id>/history, switch list changes + CSV import
 │   │   └── settings.py          # /settings (admins): app settings, syslog test line
 │   ├── services/
 │   │   ├── session_service.py   # Shared DB-backed sessions (shared.app_sessions)

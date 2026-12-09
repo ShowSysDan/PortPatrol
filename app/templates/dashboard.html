@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "_macros.html" import status, optics_table with context %}
-{% block head %}<meta http-equiv="refresh" content="{{ poll_interval }}">{% endblock %}
+{% block live %} data-live="{{ url_for('main.changes') }}"{% endblock %}
 {% block content %}
+<div data-live-region="overview">
 <p class="lede">
   {% if not switches %}
     No switches yet. <a href="{{ url_for('main.switches_page') }}">Add a switch</a> to start polling.
@@ -64,4 +65,5 @@
   </div>
 </section>
 {% endfor %}
+</div>
 {% endblock %}

@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% from "_macros.html" import status, optics_table with context %}
 {% block title %}{{ s.name or s.ip }} | PortPatrol{% endblock %}
+{% block live %} data-live="{{ url_for('main.changes') }}"{% endblock %}
 {% block content %}
 {% set state, label = switch_state(s) %}
 <section class="switch switch-detail">
+<div data-live-region="head">
   <div class="switch-head">
     <h1>{{ s.name or s.ip }}</h1>
     <div class="switch-status">
@@ -22,6 +24,7 @@
   <h2>Optics now</h2>
   {% if optics %}{{ optics_table(optics) }}
   {% else %}<p class="empty">No optics with diagnostics on this switch.</p>{% endif %}
+</div>
 
   <nav class="ranges" aria-label="Time range for the charts">
     {% for h, text in ranges %}
@@ -31,12 +34,14 @@
   </nav>
 
   <h2>Optical level history</h2>
-  <div id="optic-charts" class="charts"></div>
+  <div id="optic-charts" class="charts"
+       data-history-url="{{ url_for('main.history', switch_id=s.id, hours=hours) }}"></div>
 
   <h2>New errors over time</h2>
   <div id="error-charts" class="charts"></div>
 
   <h2>Ports</h2>
+  <div data-live-region="ports">
   <p class="hint">
     {% if show_all %}All {{ port_total }} interfaces.
       <a href="{{ url_for('main.switch_page', switch_id=s.id, hours=hours) }}">Show only ports with errors or optics</a>
@@ -67,12 +72,9 @@
     </tbody>
   </table></div>
   {% else %}<p class="empty">No ports to show yet.</p>{% endif %}
+  </div>
 </section>
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/charts.js') }}"></script>
-<script>
-  PortPatrol.loadHistory("{{ url_for('main.history', switch_id=s.id) }}?hours={{ hours }}",
-    document.getElementById("optic-charts"), document.getElementById("error-charts"));
-</script>
 {% endblock %}

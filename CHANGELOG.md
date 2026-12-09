@@ -6,6 +6,33 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.0] — 2026-12-09
+
+### Added
+- **Pages update themselves.** Overview, Switches and the switch pages
+  check `/api/changes` (a fingerprint of the switch list, which every
+  committed poll and every add / pause / remove changes) every 10 seconds
+  and, when it moves, redraw their status, tables and charts in place: no
+  reload, no flicker. Forms, open panels, flash messages and the time range
+  are left alone. A region holding the keyboard focus is updated once
+  you've moved on. Open "Show as table" panels under the charts stay open.
+- Footer status: *Live, updated <time>*, or *Live updates paused: the
+  database is unreachable / the server is not reachable* while it can't
+  check (it keeps retrying and recovers by itself). Background tabs stop
+  checking until shown again. An expired sign-in sends the page to the
+  sign-in screen.
+
+### Changed
+- The Overview no longer reloads the whole page every poll interval
+  (`meta refresh`). The live update replaces it.
+- The switch page's chart script reads its data URL from a `data-` attribute
+  instead of an inline script, and no longer adds a resize handler per load.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+Open pages pick it up on their next reload (Ctrl+F5 if the browser cached the old script).
+
+---
+
 ## [1.5.0] — 2026-12-09
 
 ### Added

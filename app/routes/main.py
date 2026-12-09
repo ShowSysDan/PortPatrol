@@ -148,6 +148,24 @@ def switch_page(switch_id):
                            optics=optics, hours=hours, ranges=RANGES, show_all=show_all)
 
 
+@main_bp.get("/api/changes")
+def changes():
+    """A fingerprint of the switch list that changes whenever anything shown
+    on the pages might have: the poller stamps last_poll_at in the same
+    transaction as a switch's results, and adding, pausing or removing a
+    switch changes the list. Live pages (static/js/app.js) check it and
+    re-fetch themselves when it moves."""
+    row = dbm.query(
+        "SELECT md5(coalesce(string_agg(id || ':' || enabled || ':'"
+        "   || coalesce(extract(epoch FROM last_poll_at)::text, '') || ':'"
+        "   || (community IS NOT NULL) || ':' || md5(coalesce(last_error, ''))"
+        "   || ':' || md5(coalesce(name, '')), ',' ORDER BY id), '')) AS token"
+        "  FROM switches")
+    resp = jsonify({"token": row[0]["token"]})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @main_bp.get("/api/switch/<int:switch_id>/history")
 def history(switch_id):
     """Chart data for one switch, averaged or summed into at most ~120 time buckets."""

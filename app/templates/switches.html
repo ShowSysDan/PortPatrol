@@ -9,6 +9,7 @@
        href="{{ url_for('main.switches_page', sort=key, dir='desc' if next_desc else None) }}">{{ label }}<span class="sort-mark" aria-hidden="true">{% if active %}{{ ' ▼' if desc else ' ▲' }}{% endif %}</span></a>
   </th>
 {%- endmacro %}
+{% block live %} data-live="{{ url_for('main.changes') }}"{% endblock %}
 {% block content %}
 <section class="switch switch-detail">
   <div class="switch-head"><h1>Switches</h1></div>
@@ -47,6 +48,7 @@
   <p class="hint">Only PortPatrol administrators can add, pause or remove switches.</p>
   {% endif %}
 
+  <div data-live-region="list">
   {% if switches %}
   <div class="table-wrap"><table class="data">
     <thead>
@@ -80,5 +82,6 @@
     </tbody>
   </table></div>
   {% else %}<p class="empty">No switches yet.{% if can_manage %} Add one above to start polling.{% endif %}</p>{% endif %}
+  </div>
 </section>
 {% endblock %}
