@@ -6,6 +6,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.11.0] — 2026-12-09
+
+### Changed
+- **The Overview is a dashboard.**
+  - Four tiles across the top: switches responding (with how many are
+    down / paused), ports with new errors in the last 15 minutes (with the
+    24-hour total and an hourly error trend for all switches), optics below
+    the floor, and dark optics. Each says its state in words with an icon.
+  - Top issues below them, as before.
+  - One card per switch instead of the long per-switch tables, problems
+    first (not responding, then optic trouble, then new errors, then fine,
+    then paused): status, errors in 24 h, ports erroring now, optics low /
+    dark, a 24-hour hourly error trend (hover a bar for its hour), and its
+    three weakest optics on the receive-level meter. The switch's own page
+    still has the full optics and ports tables and charts.
+  - Two tiles a row on phones. Updates live like before. Light and dark mode.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.10.0] — 2026-12-09
 
 Security and robustness fixes from a full audit of the code.

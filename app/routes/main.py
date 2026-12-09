@@ -155,6 +155,18 @@ def watched_issues():
     return [name for key, name in ISSUE_KINDS if cfg[key] != "off"]
 
 
+HOURS_TREND = 24                      # hourly bars in the Overview sparklines
+
+
+def _spark(counts):
+    """Sparkline data, oldest hour first: [{"h": hours ago, "n": errors, "pct": bar height}]."""
+    top = max(counts) if counts else 0
+    return {"max": top, "total": sum(counts),
+            "bars": [{"ago": HOURS_TREND - 1 - i, "n": n,
+                      "pct": round(n * 100 / top, 1) if top else 0}
+                     for i, n in enumerate(counts)]}
+
+
 @main_bp.get("/")
 def dashboard():
     switches = dbm.query(
@@ -166,8 +178,21 @@ def dashboard():
         "  FROM ports p JOIN (" + ERROR_SUMS + ") r ON r.port_id = p.id"
         " ORDER BY r.recent DESC, r.day DESC, p.if_index")
     optics = sorted(latest_optics(), key=lambda o: o["if_index"])
+    hourly = dbm.query(
+        "SELECT p.switch_id, floor(extract(epoch FROM now() - e.ts) / 3600)::int AS ago,"
+        "       sum(e.rx_delta + e.tx_delta) AS n"
+        "  FROM error_samples e JOIN ports p ON p.id = e.port_id"
+        " WHERE e.ts > now() - make_interval(hours => %s)"
+        " GROUP BY 1, 2", (HOURS_TREND,))
 
-    by_switch = {s["id"]: {"errors": [], "optics": []} for s in switches}
+    fleet = [0] * HOURS_TREND
+    by_switch = {s["id"]: {"errors": [], "optics": [], "hours": [0] * HOURS_TREND}
+                 for s in switches}
+    for row in hourly:
+        slot = HOURS_TREND - 1 - min(max(row["ago"], 0), HOURS_TREND - 1)
+        fleet[slot] += int(row["n"])
+        if row["switch_id"] in by_switch:
+            by_switch[row["switch_id"]]["hours"][slot] += int(row["n"])
     for row in error_ports:
         if row["switch_id"] in by_switch:
             by_switch[row["switch_id"]]["errors"].append(row)
@@ -175,15 +200,43 @@ def dashboard():
         if row["switch_id"] in by_switch:
             by_switch[row["switch_id"]]["optics"].append(row)
 
+    # One card per switch: its figures, its weakest optics, and how bad it is
+    # (problems first: not responding, dark / low optic, new errors, then fine).
+    cards = []
+    for s in switches:
+        d = by_switch[s["id"]]
+        state = switch_state(s)[0]
+        bad_optics = [o for o in d["optics"] if optic_state(o)[0] == "down"]
+        dark = sum(1 for o in bad_optics if o["los"])
+        recent = sum(1 for p in d["errors"] if p["recent"])
+        weakest = sorted((o for o in d["optics"] if o["rx_dbm"] is not None or o["los"]),
+                         key=lambda o: (not o["los"], o["rx_dbm"] if o["rx_dbm"] is not None else 0))[:3]
+        rank = (0 if state == "down" else 1 if bad_optics else 2 if recent else
+                4 if state == "idle" else 3)
+        cards.append({"s": s, "rank": rank, "spark": _spark(d["hours"]),
+                      "optic_count": len(d["optics"]), "low_optics": len(bad_optics) - dark,
+                      "dark_optics": dark, "erroring_now": recent,
+                      "erroring_day": len(d["errors"]),
+                      "errors_day": sum(int(p["day"]) for p in d["errors"]),
+                      "weakest": weakest})
+    cards.sort(key=lambda c: (c["rank"], (c["s"]["name"] or c["s"]["ip"]).lower()))
+
+    bad = [o for o in optics if optic_state(o)[0] == "down"]
     summary = {
         "switches": len(switches),
+        "polled": sum(1 for s in switches if s["enabled"]),
         "down": sum(1 for s in switches if switch_state(s)[0] == "down"),
+        "responding": sum(1 for s in switches if switch_state(s)[0] == "ok"),
         "erroring": sum(1 for row in error_ports if row["recent"] > 0),
-        "low_optics": sum(1 for o in optics if optic_state(o)[0] == "down"),
+        "errors_day": sum(int(row["day"]) for row in error_ports),
+        "optics": len(optics),
+        "low_optics": sum(1 for o in bad if not o["los"]),
+        "dark_optics": sum(1 for o in bad if o["los"]),
     }
     issues = top_issues(switches, optics, error_ports)
-    return render_template("dashboard.html", switches=switches, by_switch=by_switch,
-                           summary=summary, issues=issues[:TOP_ISSUES], watched=watched_issues(),
+    return render_template("dashboard.html", switches=switches, cards=cards,
+                           summary=summary, fleet=_spark(fleet),
+                           issues=issues[:TOP_ISSUES], watched=watched_issues(),
                            more_issues=max(0, len(issues) - TOP_ISSUES))
 
 
