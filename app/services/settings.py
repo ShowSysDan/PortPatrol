@@ -100,6 +100,11 @@ SPEC: tuple[Setting, ...] = (
             env="SYSLOG_PROTOCOL"),
     Setting("syslog_facility", "Syslog", "Facility", "choice", "local0", choices=FACILITIES,
             env="SYSLOG_FACILITY"),
+    Setting("syslog_detail", "Syslog", "Send", "choice", "events",
+            "events = the event lines (SWITCH_DOWN, PORT_ERRORS, OPTIC_LOW, sign-ins, ...) "
+            "plus any warning or error, such as a failed poll. everything = also the "
+            "routine information lines. The service journal always has everything.",
+            choices=("events", "everything")),
     Setting("syslog_format", "Syslog", "Message format", "choice", "rfc5424",
             "Header sent to a syslog server, both naming the app PortPatrol. "
             "rfc5424 = modern (APP-NAME field), rfc3164 = classic BSD (PortPatrol[pid]: tag).",

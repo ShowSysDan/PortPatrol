@@ -6,6 +6,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.12.0] — 2026-12-09
+
+### Changed
+- **Syslog carries events, not routine poll chatter.** The per-poll
+  `switch=... ports_with_new_errors=N` line (one per switch, every poll) is
+  now debug only. A new setting, Settings → Syslog → *Send*, picks what goes
+  to syslog. The default, `events`, sends only the event lines (SWITCH_DOWN /
+  UP, PORT_ERRORS / CLEAR, OPTIC_LOS / LOW / OK, sign-ins, settings
+  changes, SYSLOG_TEST) and any warning or error, so failed polls and
+  database trouble still show. `everything` also sends the routine
+  information lines (startup, pruning). The service journal always has
+  everything.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.11.0] — 2026-12-09
 
 ### Changed

@@ -228,7 +228,9 @@ async def poll_once(engine, cfg):
                         events.insert(0, (logging.INFO, "SWITCH_UP switch=%s ip=%s",
                                           (clean(result["name"]) or label, switch["ip"])))
                     if new_errors:
-                        logger.info("switch=%s ports_with_new_errors=%d",
+                        # Every poll, every switch: debug only. The audit
+                        # events (PORT_ERRORS ...) say when something changes.
+                        logger.debug("switch=%s ports_with_new_errors=%d",
                                     clean(result["name"]) or label, new_errors)
             for level, fmt, args in events:          # committed: now tell syslog
                 audit.log(level, fmt, *args)

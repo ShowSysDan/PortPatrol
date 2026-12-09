@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.11.0**
+Current version: **1.12.0**
 
 ---
 
@@ -238,6 +238,7 @@ a change. Changes are logged as `SETTINGS_CHANGE` (the community string as
 | Top issues: switch not responding | off | It still shows in the switch's own section |
 | Send to syslog | on | Off = service journal only |
 | Syslog server / port / protocol / facility | this server / 514 / udp / local0 | Where events go |
+| Send (syslog) | events | `events`: only the event lines (one per change of state, see Events) plus any warning or error, such as a failed poll. `everything`: also routine information lines. The journal always has everything |
 | Message format | rfc5424 | Header sent to a syslog server: `rfc5424` (APP-NAME field) or `rfc3164` (`PortPatrol[pid]:` tag). Both name the app PortPatrol |
 | Password page | — | 321Theater's password page, linked from the sign-in page |
 
