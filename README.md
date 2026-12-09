@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.0.0**
+Current version: **1.3.0**
 
 ---
 
@@ -17,7 +17,8 @@ Current version: **1.0.0**
 |---|---|
 | **Overview** | Every switch by name, whether it is responding, its optics (receive / transmit dBm, temperature) and the ports that logged new errors in the last 24 hours |
 | **Switch page** | Optical level history and new-errors-over-time charts for the last hour, 6 hours, 24 hours or 7 days, plus a port table |
-| **Switches** | The polled switches. Admins add, pause or remove them |
+| **Switches** | The polled switches. Admins add (one at a time or many from a CSV file), pause or remove them |
+| **Settings** | Admins only: SNMP community and timing, alarm thresholds, history retention, syslog server |
 
 Charts are hand-drawn SVG with no outside libraries, so the pages work on a
 network with no internet access.
@@ -36,18 +37,21 @@ PortPatrol/
 │   ├── extensions.py            # Flask-Limiter
 │   ├── routes/
 │   │   ├── auth.py              # /login, /logout, sign-in + CSRF hooks, admin_required
-│   │   └── main.py              # Pages, /api/switch/<id>/history, switch list changes
+│   │   ├── main.py              # Pages, /api/switch/<id>/history, switch list changes + CSV import
+│   │   └── settings.py          # /settings (admins): app settings, syslog test line
 │   ├── services/
 │   │   ├── session_service.py   # Shared DB-backed sessions (shared.app_sessions)
 │   │   ├── auth_service.py      # Read-only lookups in shared.users
+│   │   ├── settings.py          # App settings stored in the database (defaults, validation, cache)
 │   │   ├── poller.py            # Background SNMP poller (one per database)
 │   │   ├── snmp.py              # The SNMP reads (pure, no DB)
 │   │   └── syslog_service.py    # Journal + syslog logging
+│   ├── util.py                  # Address validation
 │   ├── templates/
-│   └── static/css, static/js
-├── config.py                    # Settings from the environment / .env
+│   └── static/css, static/js, static/img/logo.svg
+├── config.py                    # .env: database connection + server-level items only
 ├── run.py                       # gunicorn entry point (run:app) and dev server
-├── install.sh                   # Writes + starts the systemd service
+├── install.sh                   # venv, .env (asks on first run), systemd service
 ├── portpatrol.service           # Reference copy of the unit install.sh writes
 ├── .env.example
 ├── CHANGELOG.md
@@ -58,10 +62,16 @@ PortPatrol/
 
 ## Install (Debian / Ubuntu server)
 
-### 1. Database
+You need: sudo on the PortPatrol server, a PostgreSQL superuser on the
+family database server, and a 321Theater account with **both** `is_app_user`
+and `is_app_admin` ticked for PortPatrol (321Theater → Settings → Users →
+Edit) to sign in and finish setup.
 
-PortPatrol uses the family's shared PostgreSQL database. Its own tables go in
-the `portpatrol` schema, created on first start. As a PostgreSQL superuser:
+### 1. Database role (on the PostgreSQL server)
+
+PortPatrol uses the family's shared database. Its own tables go in the
+`portpatrol` schema, which it creates on first start. As a PostgreSQL
+superuser, in the family database:
 
 ```sql
 CREATE ROLE portpatrol LOGIN PASSWORD 'choose-one';
@@ -71,31 +81,81 @@ GRANT SELECT ON shared.users TO portpatrol;
 GRANT SELECT, INSERT, UPDATE, DELETE ON shared.app_sessions TO portpatrol;
 ```
 
-`shared.users` and `shared.app_sessions` are created by 321Theater.
-PortPatrol checks these rights on start and refuses to start, with the
-missing GRANT in the message, if they are not there.
+`shared.users` and `shared.app_sessions` are created by 321Theater, so it
+must have run at least once. If the PortPatrol server is a different machine
+from the database server, allow it in `pg_hba.conf` like the other family
+apps (e.g. `host <family_db> portpatrol <portpatrol-server-ip>/32 scram-sha-256`)
+and reload PostgreSQL.
 
-### 2. Code and settings
+On start PortPatrol checks these rights and refuses to start, naming the
+missing GRANT, if any is not there.
+
+### 2. Install (on the PortPatrol server)
 
 ```bash
+sudo apt install -y git python3 python3-venv
 cd ~
 git clone https://github.com/ShowSysDan/PortPatrol.git
 cd PortPatrol
-python3 -m venv venv
-venv/bin/pip install -r requirements.txt
-cp .env.example .env
-```
-
-Edit `.env`: at least `SECRET_KEY`, `DATABASE_URL` and `SNMP_COMMUNITY`.
-
-### 3. Service
-
-```bash
 sudo bash install.sh
 ```
 
-Then open `http://<server>:5070` and sign in with your 321Theater account.
-Error rates appear from the second poll on.
+Run `install.sh` with `sudo` from your own account, not from a root shell:
+the service runs as the account that ran `sudo`. It:
+
+1. creates `venv/` and installs the Python packages (as you, not root);
+2. the first time, with no `.env` yet, asks for the **database** host, port,
+   name, user and password, the shared sign-in schema (`shared`) and the
+   listen address (`0.0.0.0:5070`), and writes `.env` (chmod 600). That is
+   all `.env` holds;
+3. writes, enables and starts the `portpatrol` systemd service and shows
+   its status.
+
+Run it again any time (after changing the listen address, for example): an
+existing `.env` is never changed.
+
+If the status shows the service failing, `sudo journalctl -u portpatrol -n 50`
+says why, usually the database connection or a missing GRANT from step 1.
+Fix `.env` or the grants, then `sudo systemctl restart portpatrol`.
+
+Without a terminal (run from a script) it writes `.env` with placeholders
+and stops; fill in `DATABASE_URL` and run it again. You can also write
+`.env` yourself first: `cp .env.example .env`, edit, `chmod 600 .env`.
+
+### 3. Firewall
+
+If the server runs `ufw`:
+
+```bash
+sudo ufw allow 5070/tcp
+```
+
+PortPatrol also needs to reach the switches on UDP 161 (SNMP) and the
+syslog server (UDP or TCP 514), outbound.
+
+### 4. Sign in and finish setup
+
+Open `http://<server>:5070` and sign in with your 321Theater account. Then,
+as an admin:
+
+1. **Settings**: set the default SNMP community (it starts as `public`),
+   the syslog server (empty = this server's own syslog), and check the poll
+   interval and optic floor. Save, then *Send a test line to syslog* and
+   check that it arrives. Changes apply within 15 seconds, no restart.
+2. **Switches**: add switches one at a time, or many at once from a CSV
+   file (below).
+
+The first poll reads each switch's name and ports; error rates appear from
+the second poll on.
+
+### Adding many switches
+
+Switches → *Add many from a CSV file* takes one switch per line,
+`ip,community` (community optional, header row optional, at most 2,000
+lines, 1 MB). Bad lines are listed by line number and nothing is imported
+unless *Import the good lines* is ticked. Switches already on the list are
+left alone unless *Replace the community string* is ticked. The page links a
+template.
 
 ### Update
 
@@ -124,7 +184,7 @@ in FetchLog / the Leash `session_service.py`):
   random id. Signing in to any family app signs you in here, and **signing
   out of any of them signs you out of all of them**.
 - **`is_app_user`** lets an account use PortPatrol. **`is_app_admin`** also
-  lets it add, pause and remove switches. Both are set in 321Theater
+  lets it add, pause and remove switches and use the Settings page. Both are set in 321Theater
   (Settings → Users → Edit) and are independent, so an admin needs both.
 - PortPatrol re-reads the account every 5 minutes; a session made by
   another app is checked the same way. An account without `is_app_user`
@@ -136,32 +196,54 @@ in FetchLog / the Leash `session_service.py`):
 
 ---
 
-## Settings (`.env`)
+## Settings
+
+### On the Settings page (admins)
+
+Stored in `portpatrol.settings`, read by every process within 15 seconds of
+a change. Changes are logged as `SETTINGS_CHANGE` (the community string as
+`(changed)`, never its value).
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `FLASK_ENV` | `development` | `production` refuses to start without `SECRET_KEY` and sign-in |
-| `SECRET_KEY` | — | Per-app Flask secret |
-| `DATABASE_URL` | — | `postgresql://user:password@host:5432/db` |
+| Default community string | `public` | For switches added without their own. Never shown on the page |
+| Poll every | 60 s | Seconds between polls (10 – 3600) |
+| Timeout / retries per request | 3 s / 1 | SNMP |
+| Optic receive floor | -7 dBm | Optics below this are marked and logged (`OPTIC_LOW`) |
+| Optic recovery margin | 0.5 dB | How far above the floor before `OPTIC_OK` |
+| Port errors clear after | 15 min | Quiet time before `PORT_ERRORS_CLEAR` |
+| Keep history for | 30 days | Older samples are deleted hourly |
+| Send to syslog | on | Off = service journal only |
+| Syslog server / port / protocol / facility | this server / 514 / udp / local0 | Where events go |
+| Password page | — | 321Theater's password page, linked from the sign-in page |
+
+### In `.env` (server only)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | — | `postgresql://user:password@host:5432/db` (password URL-encoded) |
 | `DATABASE_SCHEMA` | `portpatrol` | PortPatrol's own schema |
 | `AUTH_DB_SCHEMA` | `shared` | Schema with the shared users / sessions (empty = no sign-in, dev only) |
-| `AUTH_FORGOT_PASSWORD_URL` | — | Password page linked from the sign-in page |
+| `DB_POOL_MAX` | `6` | Idle connections kept per process |
+| `FLASK_ENV` | `development` | `production` refuses to start without sign-in |
+| `PORTPATROL_BIND` | `0.0.0.0:5070` | gunicorn listen address (read by `install.sh`; re-run it after a change) |
 | `SESSION_COOKIE_DOMAIN` / `_SECURE` | unset / `0` | Must match the other family apps |
-| `SNMP_COMMUNITY` | `public` | Community for switches without their own |
-| `SNMP_TIMEOUT` / `SNMP_RETRIES` | `3` / `1` | Per request |
-| `POLL_INTERVAL` | `60` | Seconds between polls (min 10) |
-| `RX_MIN_DBM` | `-7` | Optics receiving below this are marked |
-| `RETENTION_DAYS` | `30` | Older samples are deleted (hourly) |
-| `SEED_SWITCHES` | — | Comma list added to an empty database on first start |
 | `RUN_POLLER` | `1` | `0` serves the pages only |
-| `SYSLOG_ENABLED` / `SYSLOG_HOST` / `SYSLOG_PORT` / `SYSLOG_FACILITY` | `1` / local / `514` / `local0` | Syslog target |
-| `PORTPATROL_BIND` | `0.0.0.0:5070` | gunicorn listen address (read by `install.sh`) |
+| `SECRET_KEY` | generated | Optional; by default generated once and kept in the database |
+
+The sign-in cookie settings stay in `.env` on purpose: a wrong value would
+sign everyone out, including the admin who would have to fix it.
+
+Upgrading from 1.2 or older, where the app settings were in `.env`: on the
+first start they are copied into the database once (logged as
+`SETTINGS_IMPORTED`). From then on the Settings page wins and those `.env`
+lines can be deleted. `SEED_SWITCHES` is gone; use the CSV import.
 
 ---
 
 ## Polling
 
-- Every `POLL_INTERVAL` seconds the poller reads all enabled switches at
+- Every *Poll every* seconds (Settings) the poller reads all enabled switches at
   once, then writes each switch's results in its own short transaction.
 - **One poller per database.** The poller holds a PostgreSQL advisory lock;
   any other process (a second worker, a second server, a test install on
@@ -195,20 +277,51 @@ up in the gap as one sample.
 
 ---
 
-## Logging
+## Logging and events
 
-Everything goes to the journal; with `SYSLOG_ENABLED` also to syslog
-(`PortPatrol:` tag). Audit lines: `LOGIN`, `LOGIN_FAIL`, `LOGIN_DENIED`,
-`LOGOUT`, `SWITCH_ADD`, `SWITCH_PAUSE`, `SWITCH_RESUME`, `SWITCH_REMOVE`,
-`SWITCH_DOWN`, `SWITCH_UP`, `DENIED`, `PRUNE`, `DB_UNAVAILABLE`. Passwords,
-community strings, session ids and the database URL are never logged.
+Everything goes to the journal; with *Send to syslog* on (Settings) also to
+syslog (`PortPatrol:` tag): this server's own syslog, or the syslog server
+over UDP or TCP (newline-framed; TCP reconnects by itself if the server
+restarts). Point it at the family syslog server (FetchLog) to collect and
+alert on PortPatrol's events there. *Send a test line to syslog* on the
+Settings page sends a `SYSLOG_TEST` line.
+
+### Events
+
+Logged once when the state changes, never once per poll. The state is kept
+in the database, so a restart neither repeats nor loses an event. Problems
+are `WARNING`, recoveries `INFO`.
+
+| Event | When |
+|---|---|
+| `SWITCH_DOWN` / `SWITCH_UP` | A switch stops / starts answering SNMP |
+| `PORT_ERRORS` | A clean port logs new receive / transmit errors |
+| `PORT_ERRORS_CLEAR` | That port has logged none for *Port errors clear after* (15 min) |
+| `OPTIC_LOS` | An optic reports loss of signal (no light) |
+| `OPTIC_LOW` | An optic receives below the *Optic receive floor* (-7 dBm) |
+| `OPTIC_OK` | Back above the floor + *Optic recovery margin* (0.5 dB), or the optic was removed |
+
+Every event line names the switch, IP, port and port description, e.g.
+
+```
+PortPatrol: WARNING portpatrol.audit: OPTIC_LOW switch=sw-core-1 ip=10.201.1.5 port=1/0/49 alias='Uplink to core' rx_dbm=-8.12 floor_dbm=-7.00
+```
+
+Text reported by the switch is cut to one line. On the first poll after an
+upgrade, problems that already exist are logged once.
+
+Other audit lines: `LOGIN`, `LOGIN_FAIL`, `LOGIN_DENIED`, `LOGOUT`,
+`SWITCH_ADD`, `SWITCH_IMPORT`, `SWITCH_PAUSE`, `SWITCH_RESUME`,
+`SWITCH_REMOVE`, `SETTINGS_CHANGE`, `SETTINGS_IMPORTED`, `SYSLOG_TEST`,
+`DENIED`, `PRUNE`, `DB_UNAVAILABLE`. Passwords, community
+strings, session ids and the database URL are never logged.
 
 ---
 
 ## Limits
 
 - **SNMP v2c only**, which sends the community string unencrypted.
-  Community strings are stored as plain text in `portpatrol.switches`.
+  Community strings are stored as plain text in `portpatrol.switches` and
+  `portpatrol.settings`.
 - Switches are polled on UDP port 161 over IPv4.
-- **No alerts pushed anywhere yet** beyond the `SWITCH_DOWN` / `SWITCH_UP`
-  syslog lines; the pages mark problems.
+- Alerting is done by the syslog server: PortPatrol only logs the events.

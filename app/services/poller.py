@@ -1,5 +1,5 @@
 """
-Background poller: reads every enabled switch every POLL_INTERVAL seconds
+Background poller: reads every enabled switch every poll_interval seconds (Settings page)
 and stores the results in PostgreSQL.
 
 create_app() starts it in a daemon thread (RUN_POLLER=1). Exactly ONE poller
@@ -12,18 +12,32 @@ pollers would each store the same error deltas and double every count.
 No database transaction is ever held across SNMP: switches are polled first
 (concurrently), then each switch's results are written in its own short
 transaction.
+
+Events go to the audit log (journal + syslog), once per change of state,
+never once per poll:
+  SWITCH_DOWN / SWITCH_UP          switch stops / starts answering SNMP
+  PORT_ERRORS / PORT_ERRORS_CLEAR  a port logs new errors after being clean /
+                                   has logged none for error_clear_minutes
+  OPTIC_LOS / OPTIC_LOW / OPTIC_OK no light / receive level below rx_min_dbm /
+                                   back above rx_min_dbm + optic_hysteresis_db
+                                   (or the optic was removed)
+Thresholds, intervals and SNMP options are app settings (Settings page),
+re-read at the start of every cycle.
+The alarm state lives in ports (error_alarm, optic_alarm) so a restart does
+not repeat or lose an event. Events are logged after the transaction commits.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 
 from app import db as dbm
 from app.db import DatabaseUnavailable
-from app.services import snmp
+from app.services import settings, snmp
 
 logger = logging.getLogger("portpatrol.poller")
 audit = logging.getLogger("portpatrol.audit")
@@ -44,8 +58,79 @@ def _delta(new, old):
     return wrapped if wrapped < 1_000_000 else None
 
 
-def store(cur, switch, result, now):
-    """Write one switch's poll result (inside the caller's transaction)."""
+_UNSAFE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def clean(text, limit=64) -> str:
+    """SNMP-reported text made safe for a one-line log field."""
+    return _UNSAFE.sub(" ", str(text or "")).strip()[:limit]
+
+
+def _optic_state(optic, previous, floor, hysteresis):
+    """None (fine), 'los' or 'low'. Once low, it stays low until the level is
+    back above floor + hysteresis, so a level sitting on the floor can't flap."""
+    if optic.get("los"):
+        return "los"
+    rx = optic.get("rx_dbm")
+    if rx is None:
+        return previous if previous == "low" else None
+    if rx < floor or (previous == "low" and rx < floor + hysteresis):
+        return "low"
+    return None
+
+
+def _alarm_events(cur, switch, result, now, error_ports, cfg):
+    """Update ports.error_alarm / optic_alarm for this poll. Returns the events
+    (level, format, args) to log once the transaction has committed."""
+    events = []
+    label = clean(result["name"] or switch["name"] or switch["ip"])
+    floor = cfg["rx_min_dbm"]
+    clear_after = timedelta(minutes=cfg["error_clear_minutes"])
+    cur.execute("SELECT id, if_index, name, alias, error_alarm, last_new_errors_at, optic_alarm"
+                "  FROM ports WHERE switch_id = %s", (switch["id"],))
+    for port in cur.fetchall():
+        where = "switch=%s ip=%s port=%s alias=%r" % (
+            label, switch["ip"], clean(port["name"], 32), clean(port["alias"]))
+        error_alarm, last_new = port["error_alarm"], port["last_new_errors_at"]
+        if port["id"] in error_ports:
+            d_rx, d_tx = error_ports[port["id"]]
+            last_new = now
+            if not error_alarm:
+                error_alarm = True
+                events.append((logging.WARNING, "PORT_ERRORS %s rx_errors=%d tx_errors=%d",
+                               (where, d_rx, d_tx)))
+        elif error_alarm and (last_new is None or now - last_new >= clear_after):
+            error_alarm = False
+            events.append((logging.INFO, "PORT_ERRORS_CLEAR %s quiet_minutes=%d",
+                           (where, cfg["error_clear_minutes"])))
+
+        optic = result["optics"].get(port["if_index"])
+        before = port["optic_alarm"]
+        if optic is None:
+            after = None
+            if before:
+                events.append((logging.INFO, "OPTIC_OK %s reason=optic_removed", (where,)))
+        else:
+            after = _optic_state(optic, before, floor, cfg["optic_hysteresis_db"])
+            rx = "n/a" if optic.get("rx_dbm") is None else "%.2f" % optic["rx_dbm"]
+            if after != before:
+                if after == "los":
+                    events.append((logging.WARNING, "OPTIC_LOS %s rx_dbm=%s", (where, rx)))
+                elif after == "low":
+                    events.append((logging.WARNING, "OPTIC_LOW %s rx_dbm=%s floor_dbm=%.2f",
+                                   (where, rx, floor)))
+                else:
+                    events.append((logging.INFO, "OPTIC_OK %s rx_dbm=%s", (where, rx)))
+
+        if (error_alarm, last_new, after) != (port["error_alarm"], port["last_new_errors_at"], before):
+            cur.execute("UPDATE ports SET error_alarm = %s, last_new_errors_at = %s,"
+                        " optic_alarm = %s WHERE id = %s", (error_alarm, last_new, after, port["id"]))
+    return events
+
+
+def store(cur, switch, result, now, cfg):
+    """Write one switch's poll result (inside the caller's transaction).
+    Returns (ports with new errors, events to log after commit)."""
     cur.execute(
         "UPDATE switches SET name = %s, description = %s, last_poll_at = %s,"
         " last_ok_at = %s, last_error = NULL WHERE id = %s",
@@ -91,7 +176,9 @@ def store(cur, switch, result, now):
     if optic_rows:
         cur.executemany("INSERT INTO optic_samples (port_id, ts, rx_dbm, tx_dbm, temp_c, los)"
                         " VALUES (%s, %s, %s, %s, %s, %s)", optic_rows)
-    return len(error_rows)
+    events = _alarm_events(cur, switch, result, now,
+                           {r[0]: (r[2], r[3]) for r in error_rows}, cfg)
+    return len(error_rows), events
 
 
 def _short_error(exc: BaseException) -> str:
@@ -103,12 +190,13 @@ async def poll_once(engine, cfg):
     switches = dbm.query("SELECT id, ip, community, name, last_error, last_ok_at"
                          " FROM switches WHERE enabled ORDER BY id")
     results = await asyncio.gather(
-        *(snmp.poll_switch(engine, s["ip"], s["community"] or cfg["SNMP_COMMUNITY"],
-                           cfg["SNMP_TIMEOUT"], cfg["SNMP_RETRIES"]) for s in switches),
+        *(snmp.poll_switch(engine, s["ip"], s["community"] or cfg["snmp_community"],
+                           cfg["snmp_timeout"], cfg["snmp_retries"]) for s in switches),
         return_exceptions=True)
     now = datetime.now(timezone.utc)
     for switch, result in zip(switches, results):
-        label = switch["name"] or switch["ip"]
+        label = clean(switch["name"] or switch["ip"])
+        events = []
         try:
             with dbm.get_db() as cur:
                 if isinstance(result, BaseException):
@@ -116,13 +204,18 @@ async def poll_once(engine, cfg):
                     cur.execute("UPDATE switches SET last_poll_at = %s, last_error = %s WHERE id = %s",
                                 (now, err, switch["id"]))
                     if not switch["last_error"]:
-                        audit.warning("SWITCH_DOWN switch=%s ip=%s error=%r", label, switch["ip"], err)
+                        events.append((logging.WARNING, "SWITCH_DOWN switch=%s ip=%s error=%r",
+                                       (label, switch["ip"], clean(err, 200))))
                 else:
-                    new_errors = store(cur, switch, result, now)
+                    new_errors, events = store(cur, switch, result, now, cfg)
                     if switch["last_error"]:
-                        audit.info("SWITCH_UP switch=%s ip=%s", result["name"] or label, switch["ip"])
+                        events.insert(0, (logging.INFO, "SWITCH_UP switch=%s ip=%s",
+                                          (clean(result["name"]) or label, switch["ip"])))
                     if new_errors:
-                        logger.info("switch=%s ports_with_new_errors=%d", result["name"] or label, new_errors)
+                        logger.info("switch=%s ports_with_new_errors=%d",
+                                    clean(result["name"]) or label, new_errors)
+            for level, fmt, args in events:          # committed: now tell syslog
+                audit.log(level, fmt, *args)
         except DatabaseUnavailable:
             raise
         except Exception:                 # keep storing the others
@@ -185,7 +278,7 @@ class _LeaderLock:
         self._conn = None
 
 
-async def run_forever(cfg):
+async def run_forever():
     from pysnmp.hlapi.v3arch.asyncio import SnmpEngine
 
     engine = SnmpEngine()
@@ -194,12 +287,14 @@ async def run_forever(cfg):
     db_down_logged = False
     while True:
         started = time.monotonic()
+        cfg = settings.defaults()
         try:
+            cfg = settings.load()          # Settings page changes apply from the next cycle
             if lock.held():
                 count = await poll_once(engine, cfg)
                 logger.debug("polled %d switches in %.1fs", count, time.monotonic() - started)
                 if started - last_prune > PRUNE_EVERY_S:
-                    prune(cfg["RETENTION_DAYS"])
+                    prune(cfg["retention_days"])
                     last_prune = started
             db_down_logged = False
         except DatabaseUnavailable as exc:
@@ -208,13 +303,11 @@ async def run_forever(cfg):
                 db_down_logged = True
         except Exception:
             logger.exception("poll cycle failed")
-        await asyncio.sleep(max(1, cfg["POLL_INTERVAL"] - (time.monotonic() - started)))
+        await asyncio.sleep(max(1, cfg["poll_interval"] - (time.monotonic() - started)))
 
 
-def start_in_thread(app):
-    keys = ("SNMP_COMMUNITY", "SNMP_TIMEOUT", "SNMP_RETRIES", "POLL_INTERVAL", "RETENTION_DAYS")
-    cfg = {k: app.config[k] for k in keys}
-    thread = threading.Thread(target=lambda: asyncio.run(run_forever(cfg)),
+def start_in_thread():
+    thread = threading.Thread(target=lambda: asyncio.run(run_forever()),
                               name="portpatrol-poller", daemon=True)
     thread.start()
     return thread

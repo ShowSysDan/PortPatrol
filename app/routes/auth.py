@@ -28,6 +28,7 @@ from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect,
 
 from app.db import DatabaseUnavailable
 from app.extensions import limiter
+from app.services import settings
 from app.services.auth_service import get_user_by_username, get_user_flags, password_ok
 from app.services.session_service import rotate_sid, utcnow
 
@@ -194,7 +195,7 @@ def init_auth(app) -> None:
         return {
             "current_user": g.get("current_user") or {},
             "auth_enabled": auth_enabled(),
-            "auth_forgot_url": current_app.config.get("AUTH_FORGOT_PASSWORD_URL", ""),
+            "auth_forgot_url": settings.for_display()["forgot_password_url"],
             "csrf_token": csrf_token,
         }
 

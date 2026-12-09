@@ -6,6 +6,98 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.3.0] — 2026-12-09
+
+### Added
+- **Settings page** (`/settings`, PortPatrol admins only): default SNMP
+  community (write-only, never shown), poll interval, SNMP timeout /
+  retries, optic floor and recovery margin, port-error clear time, history
+  retention, syslog on/off / server / port / udp-tcp / facility, and the
+  321Theater password-page link. Stored in the new `settings` table,
+  validated, applied within 15 seconds in every process with no restart
+  (syslog is re-pointed live), logged as `SETTINGS_CHANGE`.
+- *Send a test line to syslog* button (`SYSLOG_TEST`).
+
+### Changed
+- **`.env` holds only the database connection** (plus listen address,
+  sign-in cookie settings and `RUN_POLLER`). `install.sh` asks only for
+  those. The Flask secret is generated and kept in the database unless
+  `SECRET_KEY` is set.
+- Upgrading: app settings still in `.env` are copied into the database once
+  on the first start (`SETTINGS_IMPORTED`); after that the Settings page
+  wins and the lines can be removed.
+
+### Removed
+- `SEED_SWITCHES` (use the CSV import).
+
+### Fixed
+- `install.sh` rejected every listen address, the default `0.0.0.0:5070`
+  included (malformed bracket expression in the host:port check), so it
+  stopped before writing the service. It now accepts `host:port` and
+  `[ipv6]:port`.
+- `.env` written by `install.sh` gets the run user's group as well as owner.
+
+Schema: new `settings` table (created automatically on start).
+
+Deploy: first install — follow README → Install.
+
+---
+
+## [1.2.0] — 2026-12-09
+
+### Added
+- **Port and optic events to syslog**, once per change of state:
+  `PORT_ERRORS` / `PORT_ERRORS_CLEAR` (new errors on a clean port / none for
+  `ERROR_CLEAR_MINUTES`, default 15), `OPTIC_LOS`, `OPTIC_LOW` (below
+  `RX_MIN_DBM`) and `OPTIC_OK` (back above the floor plus
+  `OPTIC_HYSTERESIS_DB`, default 0.5 dB, or optic removed). Alongside the
+  existing `SWITCH_DOWN` / `SWITCH_UP`. Alarm state is stored on `ports`, so
+  restarts don't repeat or drop events, and events are logged only after the
+  poll's transaction commits.
+- **`SYSLOG_PROTOCOL=tcp`**: newline-framed TCP syslog with 3 s timeouts
+  that survives the server being down and reconnects on its own.
+- `install.sh` asks for the syslog server (host, port, udp / tcp) on the
+  first run.
+
+### Changed
+- Switch / port names and descriptions reported over SNMP are cut to one
+  line before they go into a log line.
+
+Schema: three new columns on `ports` (added automatically on start).
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+To send events to the syslog server, add `SYSLOG_HOST` (and `SYSLOG_PORT`,
+`SYSLOG_PROTOCOL`) to `.env` first.
+
+---
+
+## [1.1.0] — 2026-12-09
+
+### Added
+- **Import switches from a CSV file** (Switches → *Add many from a CSV
+  file*, admins only): `ip,community` per line, community optional, header
+  row and Excel's BOM accepted. Bad lines are reported by line number (never
+  echoing a community string) and block the import unless *Import the good
+  lines* is ticked; switches already listed are skipped unless *Replace the
+  community string* is ticked. Template download, 2,000-line / 1 MB limit,
+  `SWITCH_IMPORT` audit line.
+- **`install.sh` sets everything up**: creates `venv/` and installs the
+  packages as the run user, and on the first run asks for the database,
+  sign-in schema, SNMP community, starting switches and listen address,
+  generates `SECRET_KEY` and writes `.env` (chmod 600). Passwords are
+  URL-encoded into `DATABASE_URL`; an existing `.env` is never touched.
+- **Logo**: a police-dog badge (`static/img/logo.svg`) in the masthead, on
+  the sign-in page and as the favicon.
+
+### Fixed
+- Production now refuses the `.env.example` placeholder `SECRET_KEY`
+  (`change-me-to-a-random-string`), not only the built-in default.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`
+(no new packages, no schema change).
+
+---
+
 ## [1.0.0] — 2026-12-09
 
 First release, onboarded from the "Switchwatch" concept build (kept as the

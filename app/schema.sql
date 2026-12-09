@@ -29,8 +29,14 @@ CREATE TABLE IF NOT EXISTS ports (
     tx_errors    BIGINT,
     counters_at  TIMESTAMPTZ,
     optic_part   TEXT,                        -- part number of the installed optic
+    error_alarm  BOOLEAN NOT NULL DEFAULT FALSE,  -- PORT_ERRORS sent, PORT_ERRORS_CLEAR not yet
+    last_new_errors_at TIMESTAMPTZ,           -- last poll that saw new errors
+    optic_alarm  TEXT,                        -- NULL, low or los: the last OPTIC_ event sent
     UNIQUE (switch_id, if_index)
 );
+ALTER TABLE ports ADD COLUMN IF NOT EXISTS error_alarm BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE ports ADD COLUMN IF NOT EXISTS last_new_errors_at TIMESTAMPTZ;
+ALTER TABLE ports ADD COLUMN IF NOT EXISTS optic_alarm TEXT;
 
 -- New errors per poll. Only polls that saw at least one new error are stored.
 CREATE TABLE IF NOT EXISTS error_samples (
@@ -55,3 +61,12 @@ CREATE TABLE IF NOT EXISTS optic_samples (
 );
 CREATE INDEX IF NOT EXISTS optic_samples_port_ts ON optic_samples (port_id, ts);
 CREATE INDEX IF NOT EXISTS optic_samples_ts ON optic_samples (ts);
+
+-- App settings edited on the Settings page (app/services/settings.py).
+-- One row per changed setting, a missing key has its default. Values are text.
+CREATE TABLE IF NOT EXISTS settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by  TEXT
+);

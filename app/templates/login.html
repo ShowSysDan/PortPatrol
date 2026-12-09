@@ -4,10 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in | PortPatrol</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body class="login-page">
   <main class="login">
+    <img class="login-logo" src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="88" height="88">
     <p class="brand-big">PortPatrol</p>
     <p class="hint">Switch port errors and optics</p>
     {% with messages = get_flashed_messages(with_categories=true) %}
