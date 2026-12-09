@@ -113,7 +113,8 @@ BY_KEY = {s.key: s for s in SPEC}
 SECRET_KEY_ROW = "_flask_secret_key"      # internal, never on the page
 
 _lock = threading.Lock()
-_cache: dict = {"values": None, "at": 0.0}
+_cache: dict = {"values": None, "at": 0.0, "fetched": 0.0}
+_apply_lock = threading.Lock()
 _listeners: list = []
 
 
@@ -174,6 +175,7 @@ def load(force: bool = False) -> dict:
     with _lock:
         if not force and _cache["values"] is not None and now - _cache["at"] < CACHE_S:
             return _cache["values"]
+    fetched_at = time.monotonic()
     rows = dbm.query("SELECT key, value FROM settings WHERE key = ANY(%s)", (list(BY_KEY),))
     values = defaults()
     for row in rows:
@@ -183,15 +185,21 @@ def load(force: bool = False) -> dict:
         except ValueError as exc:
             logger.warning("setting %s in the database is invalid (%s); using the default",
                            spec.key, exc)
-    with _lock:
-        changed = values != _cache["values"]
-        _cache.update(values=values, at=now)
-    if changed:
-        for fn in _listeners:
-            try:
-                fn(values)
-            except Exception:
-                logger.exception("settings listener failed")
+    # One at a time from here: two threads must not run the listeners at once
+    # (apply_syslog would attach two handlers), and a read that started
+    # before the cached one must not put older values back.
+    with _apply_lock:
+        with _lock:
+            if _cache["values"] is not None and fetched_at < _cache["fetched"]:
+                return _cache["values"]
+            changed = values != _cache["values"]
+            _cache.update(values=values, at=now, fetched=fetched_at)
+        if changed:
+            for fn in _listeners:
+                try:
+                    fn(values)
+                except Exception:
+                    logger.exception("settings listener failed")
     return values
 
 

@@ -76,5 +76,5 @@ class ProductionConfig(Config):
 config = {
     "development": DevelopmentConfig,
     "production": ProductionConfig,
-    "default": DevelopmentConfig,
+    "default": ProductionConfig,     # development only when asked for (FLASK_ENV=development)
 }

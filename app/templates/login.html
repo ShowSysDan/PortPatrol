@@ -17,8 +17,9 @@
       <p class="flash flash-{{ category }}" role="status">{{ message }}</p>
       {% endfor %}
     {% endwith %}
-    {% if denied %}
-      <p class="note">{{ denied }}</p>
+    {% if denied or confirm_signout %}
+      {% if denied %}<p class="note">{{ denied }}</p>
+      {% else %}<p>Sign out of PortPatrol and the other family apps?</p>{% endif %}
       <form method="post" action="{{ url_for('auth.logout') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit">Sign out</button>

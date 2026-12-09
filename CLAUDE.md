@@ -48,7 +48,10 @@ needs redeploying. Same commit as the change.
   flash message can't re-save the signed-out session under the old sid).
 - Fail closed: session store or directory unreachable → 503, never
   "signed out" or "let in" (`DBSession.store_down`).
-- Every POST carries `csrf_token` (form field or `X-CSRF-Token`).
+- Every POST carries `csrf_token` (form field or `X-CSRF-Token`). Logout is
+  POST-only (GET /logout renders a confirm button).
+- The verdict refresh keeps the row's expires_at (REFRESH_ONLY_KEYS);
+  anonymous rows live ANON_LIFETIME (1 h); the poller prunes expired rows.
 - `AUTH_DB_SCHEMA` empty = no sign-in (dev only); ProductionConfig refuses.
 
 ## Poller
@@ -57,6 +60,9 @@ needs redeploying. Same commit as the change.
   `portpatrol:poller` on a dedicated connection. Never hold a DB transaction
   across SNMP. `services/snmp.py` stays pure (no DB, no Flask).
 - Logs `SWITCH_DOWN` / `SWITCH_UP` only on state change.
+- SNMP replies are untrusted: walks are capped (snmp.MAX_ROWS, strict
+  single-sub-id indexes, text cut to MAX_TEXT) and each switch's poll has a
+  time budget (poller.poll_budget), so one device can't stall or bloat the poller.
 
 ## Templates / security
 - SNMP-reported text (sysName, ifAlias, sysDescr, errors) is untrusted: Jinja

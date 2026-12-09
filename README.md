@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.9.0**
+Current version: **1.10.0**
 
 ---
 
@@ -203,6 +203,13 @@ in FetchLog / the Leash `session_service.py`):
   gets a "no access" page and stays signed in to the other apps.
 - If the directory or database can't be reached, pages answer 503: nobody
   is let in on a guess.
+- Signing out is a button (a POST with the form token). Opening `/logout`
+  asks first, so a link on another site can't sign you out of every app.
+- A session lasts 12 hours from its last real change. PortPatrol's
+  5-minute re-check doesn't extend it, so a wall screen left on the
+  Overview signs out on time. A session nobody signed in to (the sign-in
+  form) lasts 1 hour, and the poller deletes expired rows from
+  `shared.app_sessions` every hour.
 - Cross-subdomain setups set the same `SESSION_COOKIE_DOMAIN` in every app;
   HTTPS setups set `SESSION_COOKIE_SECURE=1`.
 
@@ -242,7 +249,7 @@ a change. Changes are logged as `SETTINGS_CHANGE` (the community string as
 | `DATABASE_SCHEMA` | `portpatrol` | PortPatrol's own schema |
 | `AUTH_DB_SCHEMA` | `shared` | Schema with the shared users / sessions (empty = no sign-in, dev only) |
 | `DB_POOL_MAX` | `6` | Idle connections kept per process |
-| `FLASK_ENV` | `development` | `production` refuses to start without sign-in |
+| `FLASK_ENV` | `production` | `production` refuses to start without sign-in. `development` (debug, sign-in may be off) only for local work |
 | `PORTPATROL_BIND` | `0.0.0.0:5070` | gunicorn listen address (read by `install.sh`; re-run it after a change) |
 | `SESSION_COOKIE_DOMAIN` / `_SECURE` | unset / `0` | Must match the other family apps |
 | `RUN_POLLER` | `1` | `0` serves the pages only |

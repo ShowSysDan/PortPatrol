@@ -162,6 +162,8 @@ def _open(target):
         handler.setFormatter(SyslogFormatter(fmt))
         return handler
     for addr in ("/dev/log", "/var/run/syslog"):
+        if not os.path.exists(addr):      # Python 3.11+ no longer fails here on its own
+            continue
         try:
             handler = logging.handlers.SysLogHandler(address=addr, facility=facility)
         except OSError:

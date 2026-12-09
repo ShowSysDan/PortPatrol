@@ -8,7 +8,13 @@ in PostgreSQL. Same contract as Leash's session_service.py / SHARED_AUTH.md:
   * a client-supplied sid the server doesn't know is never adopted
     (session-fixation defense); the sid is rotated on login (rotate_sid);
   * expiry 12 h (PERMANENT_SESSION_LIFETIME), written only when the session
-    changed, so idle polling doesn't extend it;
+    changed, so idle polling doesn't extend it. PortPatrol's own 5-minute
+    verdict refresh is not a change for this purpose: it keeps the expiry
+    the row already had, so an open live page can't keep a session alive;
+  * a session nobody has signed in to (the sign-in form's CSRF token, a
+    flash message) lives ANON_LIFETIME, not 12 h, and prune_expired()
+    (hourly, from the poller) deletes rows past their expiry, so fetching
+    the sign-in page can't fill the shared table;
   * expires_at is compared on the naive UTC clock (utcnow()), as every
     sister app writes it.
 
@@ -22,7 +28,7 @@ import json
 import logging
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import psycopg2.errors
 from flask import current_app
@@ -34,6 +40,10 @@ from app import db as dbm
 logger = logging.getLogger("portpatrol.sessions")
 
 _SID_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
+ANON_LIFETIME = timedelta(hours=1)
+# Keys PortPatrol refreshes on its own (routes/auth.py _current_verdict):
+# rewriting only these keeps the row's expiry.
+REFRESH_ONLY_KEYS = frozenset({"portpatrol", "username", "display_name"})
 
 
 def utcnow() -> datetime:
@@ -43,7 +53,7 @@ def utcnow() -> datetime:
 
 class DBSession(CallbackDict, SessionMixin):
     def __init__(self, initial=None, sid: str | None = None, new: bool = False,
-                 store_down: bool = False):
+                 store_down: bool = False, expires_at: datetime | None = None):
         def _on_update(s):
             s.modified = True
         CallbackDict.__init__(self, initial, _on_update)
@@ -53,6 +63,9 @@ class DBSession(CallbackDict, SessionMixin):
         # The session store could not be read: auth.py answers 503 and
         # save_session writes nothing.
         self.store_down = store_down
+        # As loaded, to tell a verdict refresh from a real change.
+        self.loaded = dict(initial or {})
+        self.expires_at = expires_at
 
 
 class DBSessionInterface(SessionInterface):
@@ -69,7 +82,7 @@ class DBSessionInterface(SessionInterface):
                 cur.execute("SELECT data, expires_at FROM %s WHERE sid = %%s" % self._t, (sid,))
                 row = cur.fetchone()
                 if not row:
-                    return {}, False
+                    return {}, False, None
                 expires = row["expires_at"]
                 if isinstance(expires, str):
                     try:
@@ -78,28 +91,28 @@ class DBSessionInterface(SessionInterface):
                         expires = None
                 if expires is None or expires < utcnow():
                     cur.execute("DELETE FROM %s WHERE sid = %%s" % self._t, (sid,))
-                    return {}, False
+                    return {}, False, None
                 raw = row["data"] or "{}"
         except dbm.DatabaseUnavailable:
             raise
         except Exception:
             logger.exception("session load failed")
-            return {}, False
+            return {}, False, None
         try:
             data = json.loads(raw) if isinstance(raw, str) else dict(raw)
         except (TypeError, ValueError):
             data = {}
-        return (data if isinstance(data, dict) else {}), True
+        return (data if isinstance(data, dict) else {}), True, expires
 
     def open_session(self, app, request):
         sid = request.cookies.get(app.config.get("SESSION_COOKIE_NAME", "session"))
         if sid and _SID_RE.match(sid):
             try:
-                data, ok = self._load(sid)
+                data, ok, expires = self._load(sid)
             except dbm.DatabaseUnavailable:
                 return DBSession(sid=sid, store_down=True)
             if ok:
-                return DBSession(data, sid=sid, new=False)
+                return DBSession(data, sid=sid, new=False, expires_at=expires)
         return DBSession(sid=self._new_sid(), new=True)
 
     def save_session(self, app, session, response):
@@ -119,7 +132,14 @@ class DBSessionInterface(SessionInterface):
             return
         if not session.modified and not session.new:
             return
-        expires = utcnow() + app.permanent_session_lifetime
+        if not session.get("user_id"):
+            expires = utcnow() + ANON_LIFETIME
+        elif (not session.new and session.expires_at is not None
+              and {k for k in set(session) | set(session.loaded)
+                   if session.get(k) != session.loaded.get(k)} <= REFRESH_ONLY_KEYS):
+            expires = session.expires_at          # verdict refresh only: same expiry
+        else:
+            expires = utcnow() + app.permanent_session_lifetime
         try:
             payload = json.dumps(dict(session), default=str)
         except (TypeError, ValueError):
@@ -159,6 +179,15 @@ def rotate_sid(session) -> None:
             dbm.execute("DELETE FROM %s WHERE sid = %%s" % current_app.session_interface._t, (old,))
         except Exception:
             logger.exception("could not delete the previous session row")
+
+
+def prune_expired(auth_schema: str) -> int:
+    """Delete shared session rows past their expiry (any app's: an expired
+    row is dead for every app). Returns how many."""
+    with dbm.get_db() as cur:
+        cur.execute("DELETE FROM %s.app_sessions WHERE expires_at < %%s" % dbm.ident(auth_schema),
+                    (utcnow(),))
+        return cur.rowcount
 
 
 def init_db_sessions(app) -> bool:

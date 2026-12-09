@@ -166,6 +166,18 @@ ExecStart=${APP_DIR}/venv/bin/gunicorn \\
     --access-logfile - \\
     --error-logfile - \\
     run:app
+# Sandboxing that leaves the app's own folder (venv, pip cache) writable.
+# ProtectHome is not used: the app and its venv live in a home folder.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
 Restart=always
 RestartSec=10s
 StandardOutput=journal

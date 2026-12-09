@@ -6,6 +6,63 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.10.0] — 2026-12-09
+
+Security and robustness fixes from a full audit of the code.
+
+### Fixed
+- **A hostile or broken switch could stall all polling and exhaust memory.**
+  SNMP table walks had no limit. A device that kept answering with more rows
+  stopped every switch's poll (no events, no data) and grew the process
+  until it was killed. Now each column stops at 4096 rows (the switch's poll
+  fails, the others carry on). Only well-formed `<column>.<ifIndex>` rows are
+  kept, text values (sysName, sysDescr, port names / descriptions, optic
+  part) are cut to 255 characters, and one switch's whole poll may take at
+  most the poll interval (minimum 60 s).
+- **Ports a switch stopped reporting are deleted** after the history
+  retention period, so the ports table can't grow without bound.
+- **Opening the sign-in page no longer leaves a 12-hour row** in the shared
+  `app_sessions` table: a session nobody signed in to lasts 1 hour, the
+  poller deletes expired rows every hour, and GET /login is limited to 60
+  per minute per address.
+- **An open page no longer keeps a session alive forever.** PortPatrol's
+  5-minute access re-check rewrote the session with a fresh 12-hour expiry.
+  It now keeps the expiry the session had.
+- **Cross-site sign-out**: GET /logout signed you out of every family app,
+  so any link or image on another site could. Signing out is now POST-only
+  with the form token. Opening /logout shows a *Sign out* button.
+- A request path with a line break could forge an extra line in the journal
+  when the database was down. It is now logged quoted.
+- Syslog: on Python 3.11+ a server with no local syslog socket printed a
+  traceback for every log line instead of falling back to the journal only.
+- The chart data API accepted any range up to the full retention. It now
+  takes only the page's ranges (1 h, 6 h, 24 h, 7 days).
+- CSV import answered 500 for a field over 128 KB. It now reports the line.
+- Settings: two threads reloading at once could attach a second syslog
+  handler or briefly put older values back.
+- Switch hostnames are re-resolved every 10 minutes (were cached until
+  restart), and removed switches' SNMP targets are dropped.
+- The poller lock is per schema, so a test install in another schema of the
+  same database no longer stops the real one from polling.
+
+### Changed
+- **Without `FLASK_ENV` the app now runs the production config** (sign-in
+  required). Development must be asked for with `FLASK_ENV=development`.
+- Werkzeug 3.0.3 → 3.0.6 and gunicorn 22.0.0 → 23.0.0 (security fixes),
+  psycopg2-binary capped below 3.
+- The systemd unit is sandboxed: NoNewPrivileges, PrivateTmp,
+  ProtectSystem=full, kernel / cgroup protection, no SUID/SGID, no realtime.
+  The app folder stays writable for pip.
+
+Deploy: PortPatrol server — the unit file changes, so this once:
+`cd ~/PortPatrol && git pull && sudo bash install.sh`
+(installs the new Werkzeug / gunicorn, rewrites the unit, restarts). Then
+`sudo systemctl status portpatrol` should show it running. Check the sign-in
+and that switches are polled. Other family apps that link to `/logout` now
+get a confirm button there.
+
+---
+
 ## [1.9.0] — 2026-12-09
 
 ### Added

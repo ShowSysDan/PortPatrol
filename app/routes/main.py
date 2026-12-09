@@ -234,7 +234,9 @@ def history(switch_id):
     cfg = settings.load()
     if not dbm.query("SELECT 1 FROM switches WHERE id = %s", (switch_id,)):
         abort(404)
-    hours = min(max(request.args.get("hours", 24, type=int), 1), 24 * cfg["retention_days"])
+    hours = request.args.get("hours", 24, type=int)
+    if hours not in [h for h, _label in RANGES]:     # the switch page's ranges only
+        hours = 24
     bucket = max(cfg["poll_interval"], hours * 3600 // 120)
 
     optic_rows = dbm.query(
@@ -369,7 +371,15 @@ def _parse_import(text: str):
     Columns: ip, community (optional). A header row, blank lines and lines
     starting with # are skipped. Community strings never go into a message."""
     rows, problems, seen = [], [], set()
-    for line_no, cells in enumerate(csv.reader(io.StringIO(text)), start=1):
+    lines = csv.reader(io.StringIO(text))
+    reader = enumerate(lines, start=1)
+    while True:
+        try:
+            line_no, cells = next(reader)
+        except StopIteration:
+            break
+        except csv.Error as exc:          # e.g. a field over the csv module's size limit
+            return [], [(lines.line_num, "not readable as CSV (%s)" % str(exc)[:80])]
         cells = [c.strip() for c in cells]
         if not cells or not any(cells) or cells[0].startswith("#"):
             continue

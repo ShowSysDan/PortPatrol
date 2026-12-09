@@ -65,7 +65,7 @@ def create_app(config_name: str = "default") -> Flask:
 
     if app.config["RUN_POLLER"]:
         from app.services.poller import start_in_thread
-        start_in_thread()
+        start_in_thread(app.config.get("AUTH_DB_SCHEMA") or "")
 
     logger.info("STARTUP version=%s schema=%s auth=%s poller=%s", __version__,
                 app.config["DATABASE_SCHEMA"], app.config.get("AUTH_DB_SCHEMA") or "OFF",
@@ -79,7 +79,7 @@ def _register_errors(app):
 
     @app.errorhandler(dbm.DatabaseUnavailable)
     def _db_down(exc):
-        logger.error("DB_UNAVAILABLE path=%s: %s", request.path, exc)
+        logger.error("DB_UNAVAILABLE path=%r: %s", request.path[:200], exc)
         if _json():
             return jsonify({"error": "Database unavailable"}), 503
         return render_template("error.html", code=503, title="Database unavailable",
