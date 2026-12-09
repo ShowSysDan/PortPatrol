@@ -98,35 +98,61 @@ ERROR_SUMS = (
 TOP_ISSUES = 10                         # shown in the Overview's top-issues box
 
 
+# The kinds of problem Top issues can list, in the order they are listed
+# within one level: (setting, name shown when the box is empty).
+ISSUE_KINDS = (("issue_no_light", "dark optics"), ("issue_low_optic", "optics under the floor"),
+               ("issue_port_errors", "new port errors"), ("issue_switch_down", "switches not responding"))
+_KIND_ORDER = {key: n for n, (key, _name) in enumerate(ISSUE_KINDS)}
+
+
 def top_issues(switches, optics, error_ports):
-    """Link and fiber problems, worst first: optics with no light, optics
-    below the floor (furthest below first), then ports with new errors in the
-    last 15 minutes (most first). A switch not answering SNMP is not listed:
-    it shows on its own section below. Same rules as the rest of the
-    Overview, so the box and the switch sections agree."""
+    """The problems an admin marked critical or warning on the Settings page
+    (Top issues group): critical first, then warning. Within a level: dark
+    optics, optics below the floor (furthest below first), ports with new
+    errors in the last 15 minutes (most first), switches not responding.
+    Kinds set to off are left out. Same rules as the rest of the Overview,
+    so the box and the switch sections agree."""
+    cfg = settings.load()
     names = {s["id"]: s["name"] or s["ip"] for s in switches}
     issues = []
-    floor = settings.get("rx_min_dbm")
+
+    def add(kind, metric, switch_id, what, detail, port=None, alias=None, down_since=None):
+        level = cfg[kind]
+        if level == "off":
+            return
+        issues.append({"level": level, "rank": (level != "critical", _KIND_ORDER[kind], metric),
+                       "switch_id": switch_id, "where": names[switch_id], "port": port,
+                       "alias": alias, "what": what, "detail": detail,
+                       "down": kind == "issue_switch_down", "since": down_since})
+
+    floor = cfg["rx_min_dbm"]
     for o in optics:
         if o["switch_id"] not in names or optic_state(o)[0] != "down":
             continue
         if o["los"]:
-            rank, what, detail = (0, 0), "No light", None
+            add("issue_no_light", 0, o["switch_id"], "No light", None, o["name"], o["alias"])
         else:
-            rank, what = (1, o["rx_dbm"] - floor), "Optic below floor"
-            detail = "%.2f dBm, %.1f dB under the %g dBm floor" % (o["rx_dbm"], floor - o["rx_dbm"], floor)
-        issues.append({"rank": rank, "switch_id": o["switch_id"], "where": names[o["switch_id"]],
-                       "port": o["name"], "alias": o["alias"], "what": what, "detail": detail})
+            add("issue_low_optic", o["rx_dbm"] - floor, o["switch_id"], "Optic below floor",
+                "%.2f dBm, %.1f dB under the %g dBm floor" % (o["rx_dbm"], floor - o["rx_dbm"], floor),
+                o["name"], o["alias"])
     for p in error_ports:
         if p["switch_id"] not in names or not p["recent"]:
             continue
-        issues.append({"rank": (2, -p["recent"]), "switch_id": p["switch_id"],
-                       "where": names[p["switch_id"]], "port": p["name"], "alias": p["alias"],
-                       "what": "New port errors",
-                       "detail": "{:,} in the last 15 minutes, {:,} in 24 hours".format(
-                           int(p["recent"]), int(p["day"]))})
+        add("issue_port_errors", -p["recent"], p["switch_id"], "New port errors",
+            "{:,} in the last 15 minutes, {:,} in 24 hours".format(int(p["recent"]), int(p["day"])),
+            p["name"], p["alias"])
+    for s in switches:
+        if switch_state(s)[0] == "down":
+            add("issue_switch_down", 0, s["id"], "Not responding", s["last_error"],
+                down_since=s["last_ok_at"])
     issues.sort(key=lambda i: (i["rank"], i["where"].lower(), i["port"] or ""))
     return issues
+
+
+def watched_issues():
+    """Names of the kinds Top issues is watching, for its all-clear line."""
+    cfg = settings.load()
+    return [name for key, name in ISSUE_KINDS if cfg[key] != "off"]
 
 
 @main_bp.get("/")
@@ -157,7 +183,7 @@ def dashboard():
     }
     issues = top_issues(switches, optics, error_ports)
     return render_template("dashboard.html", switches=switches, by_switch=by_switch,
-                           summary=summary, issues=issues[:TOP_ISSUES],
+                           summary=summary, issues=issues[:TOP_ISSUES], watched=watched_issues(),
                            more_issues=max(0, len(issues) - TOP_ISSUES))
 
 

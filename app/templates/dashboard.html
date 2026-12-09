@@ -4,25 +4,28 @@
 {% block content %}
 <div data-live-region="overview">
 {% if switches %}
-<section class="issues{% if not issues %} issues-clear{% endif %}" aria-labelledby="issues-title">
+{% set critical = issues|selectattr('level', 'equalto', 'critical')|list %}
+<section class="issues{% if not watched %} issues-off{% elif not issues %} issues-clear{% elif not critical %} issues-warn{% endif %}" aria-labelledby="issues-title">
   <h2 id="issues-title">Top issues{% if issues %} <span class="count">{{ issues|length + more_issues }}</span>{% endif %}</h2>
   {% if issues %}
   <ol>
     {% for i in issues %}
     <li>
-      <span class="status status-{{ 'down' if i.rank[0] < 2 else 'warn' }}">
-        <svg viewBox="0 0 16 16" aria-hidden="true">{% if i.rank[0] < 2 %}<path d="M4 4l8 8M12 4l-8 8"/>{% else %}<path d="M8 3v6M8 12.5v.5"/>{% endif %}</svg>
+      <span class="status status-{{ 'down' if i.level == 'critical' else 'warn' }}">
+        <svg viewBox="0 0 16 16" aria-hidden="true">{% if i.level == 'critical' %}<path d="M4 4l8 8M12 4l-8 8"/>{% else %}<path d="M8 3v6M8 12.5v.5"/>{% endif %}</svg>
         {{ i.what }}
       </span>
       <a class="where" href="{{ url_for('main.switch_page', switch_id=i.switch_id) }}">{{ i.where }}{% if i.port %} <span class="port">port {{ i.port }}</span>{% endif %}</a>
       {% if i.alias %}<span class="alias">{{ i.alias }}</span>{% endif %}
-      <span class="detail">{{ i.detail or '' }}</span>
+      <span class="detail">{% if i.down %}{{ i.detail }}, {% if i.since %}last answered {{ i.since|ago }}{% else %}has never answered{% endif %}{% else %}{{ i.detail or '' }}{% endif %}</span>
     </li>
     {% endfor %}
   </ol>
   {% if more_issues %}<p class="hint">And {{ more_issues }} more below.</p>{% endif %}
+  {% elif watched %}
+  <p>{{ status('ok', 'Nothing needs attention') }} <span class="hint">Watching for {{ watched|join(', ') }}.{% if can_manage %} <a href="{{ url_for('settings.settings_page') }}">Choose in Settings</a>.{% endif %}</span></p>
   {% else %}
-  <p>{{ status('ok', 'Nothing needs attention') }} <span class="hint">No optic is dark or under the {{ rx_min|int }} dBm floor and no port has logged new errors in the last 15 minutes.</span></p>
+  <p>{{ status('idle', 'Every kind of issue is turned off') }}{% if can_manage %} <span class="hint"><a href="{{ url_for('settings.settings_page') }}">Choose in Settings</a>.</span>{% endif %}</p>
   {% endif %}
 </section>
 {% endif %}

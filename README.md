@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.8.1**
+Current version: **1.9.0**
 
 ---
 
@@ -15,7 +15,7 @@ Current version: **1.8.1**
 
 | Page | Summary |
 |---|---|
-| **Overview** | A *Top issues* box first, link and fiber problems only: optics with no light, optics below the floor (furthest below first) and ports with new errors in the last 15 minutes (most first), up to 10, each linking to its switch. Then every switch by name, whether it is responding, its optics (receive / transmit dBm, temperature) and the ports that logged new errors in the last 24 hours |
+| **Overview** | A *Top issues* box first, with the problems you set to critical or warning in Settings (by default: optics with no light, optics below the floor (furthest below first) and ports with new errors in the last 15 minutes (most first)), critical before warning, up to 10, each linking to its switch. Then every switch by name, whether it is responding, its optics (receive / transmit dBm, temperature) and the ports that logged new errors in the last 24 hours |
 | **Switch page** | Optical level history and new-errors-over-time charts for the last hour, 6 hours, 24 hours or 7 days, plus a port table |
 | **Switches** | The polled switches, sortable by name, address or status (click the column heading). Admins add (one at a time or many from a CSV file), pause or remove them |
 | **Settings** | Admins only: SNMP community and timing, alarm thresholds, history retention, syslog server |
@@ -225,6 +225,10 @@ a change. Changes are logged as `SETTINGS_CHANGE` (the community string as
 | Optic recovery margin | 0.5 dB | How far above the floor before `OPTIC_OK` |
 | Port errors clear after | 15 min | Quiet time before `PORT_ERRORS_CLEAR` |
 | Keep history for | 30 days | Older samples are deleted hourly |
+| Top issues: optic with no light | critical | Each kind of problem is *critical* (red, listed first), *warning* (amber, after) or *off* (not in the Overview's Top issues box). Set no light to off if you unplug fibers often |
+| Top issues: optic below the floor | critical | |
+| Top issues: new port errors | warning | |
+| Top issues: switch not responding | off | It still shows in the switch's own section |
 | Send to syslog | on | Off = service journal only |
 | Syslog server / port / protocol / facility | this server / 514 / udp / local0 | Where events go |
 | Message format | rfc5424 | Header sent to a syslog server: `rfc5424` (APP-NAME field) or `rfc3164` (`PortPatrol[pid]:` tag). Both name the app PortPatrol |

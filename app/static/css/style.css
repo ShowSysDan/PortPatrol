@@ -83,6 +83,9 @@ main { max-width: 1180px; margin: 0 auto; padding: 1.4rem clamp(1rem, 4vw, 2.5re
 /* ---- top issues (Overview) ---- */
 .issues { border: 1px solid var(--line); border-left: 4px solid var(--crit); background: var(--surface); padding: 0.8rem 1.1rem 0.9rem; margin: 0.4rem 0 1.4rem; }
 .issues.issues-clear { border-left-color: var(--good-text); }
+.issues.issues-warn { border-left-color: var(--warn); }
+.issues.issues-off { border-left-color: var(--axis); }
+.issues.issues-warn h2 .count { background: var(--warn); color: #14202b; }
 .issues h2 { margin: 0 0 0.4rem; font-size: 1.15rem; font-weight: 700; }
 .issues h2 .count { display: inline-block; min-width: 1.5em; padding: 0 0.4em; border-radius: 0.75em; background: var(--crit); color: #fff; font-size: 0.85rem; text-align: center; vertical-align: 0.1em; }
 .issues ol { list-style: none; margin: 0; padding: 0; }

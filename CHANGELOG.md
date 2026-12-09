@@ -6,6 +6,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.0] — 2026-12-09
+
+### Added
+- **Choose what Top issues treats as critical** (Settings → Top issues).
+  Each kind of problem is *critical* (red, listed first), *warning* (amber,
+  listed after) or *off* (left out of the box): optic with no light
+  (default critical; set it to off if you unplug fibers often), optic below
+  the floor (critical), new port errors (warning), switch not responding
+  (off, the 1.8.1 behaviour). The box's color follows the worst issue in it,
+  and the all-clear line says what it is watching for. Only the box
+  changes. Syslog events, the summary line and the switch sections are as
+  before.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+The new settings start at their defaults, so nothing changes until an admin
+picks otherwise.
+
+---
+
 ## [1.8.1] — 2026-12-09
 
 ### Changed

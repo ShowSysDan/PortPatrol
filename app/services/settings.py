@@ -51,6 +51,10 @@ class Setting:
 FACILITIES = ("local0", "local1", "local2", "local3", "local4", "local5", "local6",
               "local7", "user", "daemon")
 
+# How the Overview's Top issues box treats each kind of problem: critical
+# (red, listed first), warning (amber, after the critical ones) or off.
+ISSUE_LEVELS = ("critical", "warning", "off")
+
 SPEC: tuple[Setting, ...] = (
     Setting("snmp_community", "SNMP polling", "Default community string", "community", "public",
             "Used for switches added without their own. Leave blank to keep the current one.",
@@ -73,6 +77,17 @@ SPEC: tuple[Setting, ...] = (
             env="ERROR_CLEAR_MINUTES", unit="minutes"),
     Setting("retention_days", "Alarms", "Keep history for", "int", 30,
             "Older samples are deleted every hour.", 1, 3650, env="RETENTION_DAYS", unit="days"),
+
+    Setting("issue_no_light", "Top issues", "Optic with no light", "choice", "critical",
+            "An optic reporting loss of signal: a dark or unplugged fiber. "
+            "Set to off if you unplug things often.", choices=ISSUE_LEVELS),
+    Setting("issue_low_optic", "Top issues", "Optic below the floor", "choice", "critical",
+            "Receive level under the optic floor (above).", choices=ISSUE_LEVELS),
+    Setting("issue_port_errors", "Top issues", "New port errors", "choice", "warning",
+            "Errors counted on a port in the last 15 minutes.", choices=ISSUE_LEVELS),
+    Setting("issue_switch_down", "Top issues", "Switch not responding", "choice", "off",
+            "The switch did not answer SNMP. It always shows in its own section either way.",
+            choices=ISSUE_LEVELS),
 
     Setting("syslog_enabled", "Syslog", "Send to syslog", "bool", True,
             "Events and audit lines. Everything is in the service journal either way.",
