@@ -17,6 +17,24 @@
     </label>
     <button type="submit">Add switch</button>
   </form>
+
+  <details class="import">
+    <summary>Add many from a CSV file</summary>
+    <p class="hint">One switch per line: <code>ip,community</code>. The community column may be
+      left empty to use the default, and a header row is fine (Excel's "CSV UTF-8" works).
+      <a href="{{ url_for('main.switch_import_template') }}">Download a template</a>.</p>
+    <form class="add stacked" method="post" action="{{ url_for('main.switch_import') }}" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>CSV file
+        <input type="file" name="file" accept=".csv,.txt,text/csv,text/plain" required>
+      </label>
+      <label class="check"><input type="checkbox" name="update_existing" value="1">
+        Replace the community string of switches already on the list</label>
+      <label class="check"><input type="checkbox" name="skip_bad" value="1">
+        Import the good lines even if some are bad</label>
+      <button type="submit">Import</button>
+    </form>
+  </details>
   {% else %}
   <p class="hint">Only PortPatrol administrators can add, pause or remove switches.</p>
   {% endif %}

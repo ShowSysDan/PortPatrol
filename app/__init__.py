@@ -78,7 +78,7 @@ def _register_errors(app):
                                        "Try again in a minute."), 503
 
     for code, title in ((400, "Bad request"), (403, "No access"), (404, "Not found"),
-                        (429, "Too many attempts")):
+                        (413, "File too large"), (429, "Too many attempts")):
         def handler(exc, code=code, title=title):
             msg = getattr(exc, "description", "") or title
             if _json():

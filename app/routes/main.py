@@ -5,12 +5,14 @@ is_app_admin.
 """
 from __future__ import annotations
 
+import csv
+import io
 import ipaddress
 import logging
 import re
 from datetime import datetime, timezone
 
-from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect,
+from flask import (Blueprint, Response, abort, current_app, flash, g, jsonify, redirect,
                    render_template, request, url_for)
 
 from app import db as dbm
@@ -24,6 +26,8 @@ METER_MIN, METER_MAX = -15.0, 0.0        # dBm span drawn by the receive-level m
 _HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
                       r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 _COMMUNITY_MAX = 64
+IMPORT_MAX_ROWS = 2000
+_HEADER_WORDS = {"ip", "ip address", "address", "host", "hostname", "switch"}
 
 
 # ---- template helpers ----------------------------------------------------------
@@ -212,6 +216,10 @@ def switches_page():
     return render_template("switches.html", switches=switches)
 
 
+def _community_ok(community) -> bool:
+    return community is None or (len(community) <= _COMMUNITY_MAX and community.isprintable())
+
+
 @main_bp.post("/switches/add")
 @admin_required
 def switch_add():
@@ -220,7 +228,7 @@ def switch_add():
     if not _valid_address(ip):
         flash("Enter an IP address or hostname.", "error")
         return redirect(url_for("main.switches_page"))
-    if community is not None and (len(community) > _COMMUNITY_MAX or not community.isprintable()):
+    if not _community_ok(community):
         flash("The community string must be 1 to %d printable characters." % _COMMUNITY_MAX, "error")
         return redirect(url_for("main.switches_page"))
     with dbm.get_db() as cur:
@@ -233,6 +241,103 @@ def switch_add():
         audit.info("SWITCH_ADD id=%d ip=%s own_community=%s actor=%s", row["id"], ip,
                    community is not None, g.current_user.get("username"))
         flash("Added %s. It is read on the next poll." % ip, "info")
+    return redirect(url_for("main.switches_page"))
+
+
+@main_bp.get("/switches/import-template.csv")
+@admin_required
+def switch_import_template():
+    body = ("ip,community\r\n"
+            "10.201.1.34,\r\n"
+            "core-sw-2.example.org,\r\n")
+    return Response(body, mimetype="text/csv", headers={
+        "Content-Disposition": "attachment; filename=portpatrol-switches.csv"})
+
+
+def _parse_import(text: str):
+    """(rows, problems): rows = [(line, ip, community)], problems = [(line, reason)].
+    Columns: ip, community (optional). A header row, blank lines and lines
+    starting with # are skipped. Community strings never go into a message."""
+    rows, problems, seen = [], [], set()
+    for line_no, cells in enumerate(csv.reader(io.StringIO(text)), start=1):
+        cells = [c.strip() for c in cells]
+        if not cells or not any(cells) or cells[0].startswith("#"):
+            continue
+        ip = cells[0]
+        if line_no == 1 and ip.lower() in _HEADER_WORDS:
+            continue
+        community = (cells[1] if len(cells) > 1 else "") or None
+        if not _valid_address(ip):
+            problems.append((line_no, "not an IP address or hostname"))
+        elif not _community_ok(community):
+            problems.append((line_no, "community string must be 1 to %d printable characters"
+                             % _COMMUNITY_MAX))
+        elif ip.lower() in seen:
+            problems.append((line_no, "%s is listed twice in the file" % ip))
+        else:
+            seen.add(ip.lower())
+            rows.append((line_no, ip, community))
+        if len(rows) + len(problems) > IMPORT_MAX_ROWS:
+            return [], [(line_no, "more than %d lines, split the file" % IMPORT_MAX_ROWS)]
+    return rows, problems
+
+
+@main_bp.post("/switches/import")
+@admin_required
+def switch_import():
+    upload = request.files.get("file")
+    raw = upload.read() if upload and upload.filename else b""
+    if not raw:
+        flash("Choose a CSV file to import.", "error")
+        return redirect(url_for("main.switches_page"))
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            text = raw.decode("cp1252")
+        except UnicodeDecodeError:
+            flash("That file is not a text / CSV file.", "error")
+            return redirect(url_for("main.switches_page"))
+    rows, problems = _parse_import(text)
+    update = request.form.get("update_existing") == "1"
+
+    added = updated = skipped = 0
+    if rows and not (problems and request.form.get("skip_bad") != "1"):
+        with dbm.get_db() as cur:
+            for _line, ip, community in rows:
+                cur.execute("INSERT INTO switches (ip, community) VALUES (%s, %s)"
+                            " ON CONFLICT (ip) DO NOTHING RETURNING id", (ip, community))
+                if cur.fetchone():
+                    added += 1
+                elif update and community is not None:
+                    cur.execute("UPDATE switches SET community = %s WHERE ip = %s"
+                                " AND community IS DISTINCT FROM %s", (community, ip, community))
+                    updated += cur.rowcount
+                    skipped += 1 - cur.rowcount
+                else:
+                    skipped += 1
+        audit.info("SWITCH_IMPORT added=%d updated=%d skipped=%d bad=%d actor=%s",
+                   added, updated, skipped, len(problems), g.current_user.get("username"))
+        parts = ["Added %d switch%s." % (added, "" if added == 1 else "es")]
+        if updated:
+            parts.append("Updated the community string of %d." % updated)
+        if skipped:
+            parts.append("%d already on the list, left as they were." % skipped)
+        if problems:
+            parts.append("Skipped %d bad line%s." % (len(problems), "" if len(problems) == 1 else "s"))
+        flash(" ".join(parts), "info")
+    elif rows:
+        flash("Nothing was imported: the file has %d bad line%s. Fix %s, or tick"
+              " \"Import the good lines\"." % (len(problems), "" if len(problems) == 1 else "s",
+                                                "it" if len(problems) == 1 else "them"), "error")
+    elif not problems:
+        flash("The file has no switches in it.", "error")
+    else:
+        flash("Nothing was imported: no line in the file is usable.", "error")
+    for line_no, reason in problems[:10]:
+        flash("Line %d: %s." % (line_no, reason), "error")
+    if len(problems) > 10:
+        flash("... and %d more bad lines." % (len(problems) - 10), "error")
     return redirect(url_for("main.switches_page"))
 
 

@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.0.0**
+Current version: **1.1.0**
 
 ---
 
@@ -17,7 +17,7 @@ Current version: **1.0.0**
 |---|---|
 | **Overview** | Every switch by name, whether it is responding, its optics (receive / transmit dBm, temperature) and the ports that logged new errors in the last 24 hours |
 | **Switch page** | Optical level history and new-errors-over-time charts for the last hour, 6 hours, 24 hours or 7 days, plus a port table |
-| **Switches** | The polled switches. Admins add, pause or remove them |
+| **Switches** | The polled switches. Admins add (one at a time or many from a CSV file), pause or remove them |
 
 Charts are hand-drawn SVG with no outside libraries, so the pages work on a
 network with no internet access.
@@ -36,7 +36,7 @@ PortPatrol/
 │   ├── extensions.py            # Flask-Limiter
 │   ├── routes/
 │   │   ├── auth.py              # /login, /logout, sign-in + CSRF hooks, admin_required
-│   │   └── main.py              # Pages, /api/switch/<id>/history, switch list changes
+│   │   └── main.py              # Pages, /api/switch/<id>/history, switch list changes + CSV import
 │   ├── services/
 │   │   ├── session_service.py   # Shared DB-backed sessions (shared.app_sessions)
 │   │   ├── auth_service.py      # Read-only lookups in shared.users
@@ -47,7 +47,7 @@ PortPatrol/
 │   └── static/css, static/js
 ├── config.py                    # Settings from the environment / .env
 ├── run.py                       # gunicorn entry point (run:app) and dev server
-├── install.sh                   # Writes + starts the systemd service
+├── install.sh                   # venv, .env (asks on first run), systemd service
 ├── portpatrol.service           # Reference copy of the unit install.sh writes
 ├── .env.example
 ├── CHANGELOG.md
@@ -75,27 +75,39 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON shared.app_sessions TO portpatrol;
 PortPatrol checks these rights on start and refuses to start, with the
 missing GRANT in the message, if they are not there.
 
-### 2. Code and settings
+### 2. Code, settings and service
 
 ```bash
+sudo apt install -y python3 python3-venv
 cd ~
 git clone https://github.com/ShowSysDan/PortPatrol.git
 cd PortPatrol
-python3 -m venv venv
-venv/bin/pip install -r requirements.txt
-cp .env.example .env
-```
-
-Edit `.env`: at least `SECRET_KEY`, `DATABASE_URL` and `SNMP_COMMUNITY`.
-
-### 3. Service
-
-```bash
 sudo bash install.sh
 ```
 
+`install.sh` creates `venv/` and installs the packages (as you, not root).
+The first time, with no `.env` yet, it asks for the database host / name /
+user / password, the shared sign-in schema, the default SNMP community, any
+switches to start with and the listen address, generates `SECRET_KEY`, and
+writes `.env` (chmod 600). Then it writes, enables and starts the systemd
+service. Run it again any time: an existing `.env` is never changed.
+
+Without a terminal (e.g. run from a script) it writes `.env` from
+`.env.example` with a fresh `SECRET_KEY` and stops; fill in `DATABASE_URL`
+and run it again. To write `.env` yourself instead, `cp .env.example .env`
+before running it.
+
 Then open `http://<server>:5070` and sign in with your 321Theater account.
 Error rates appear from the second poll on.
+
+### Adding many switches
+
+Switches → *Add many from a CSV file* takes one switch per line,
+`ip,community` (community optional, header row optional, at most 2,000
+lines, 1 MB). Bad lines are listed by line number and nothing is imported
+unless *Import the good lines* is ticked. Switches already on the list are
+left alone unless *Replace the community string* is ticked. The page links a
+template.
 
 ### Update
 
@@ -199,7 +211,7 @@ up in the gap as one sample.
 
 Everything goes to the journal; with `SYSLOG_ENABLED` also to syslog
 (`PortPatrol:` tag). Audit lines: `LOGIN`, `LOGIN_FAIL`, `LOGIN_DENIED`,
-`LOGOUT`, `SWITCH_ADD`, `SWITCH_PAUSE`, `SWITCH_RESUME`, `SWITCH_REMOVE`,
+`LOGOUT`, `SWITCH_ADD`, `SWITCH_IMPORT`, `SWITCH_PAUSE`, `SWITCH_RESUME`, `SWITCH_REMOVE`,
 `SWITCH_DOWN`, `SWITCH_UP`, `DENIED`, `PRUNE`, `DB_UNAVAILABLE`. Passwords,
 community strings, session ids and the database URL are never logged.
 

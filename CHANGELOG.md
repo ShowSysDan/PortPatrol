@@ -6,6 +6,33 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.1.0] — 2026-12-09
+
+### Added
+- **Import switches from a CSV file** (Switches → *Add many from a CSV
+  file*, admins only): `ip,community` per line, community optional, header
+  row and Excel's BOM accepted. Bad lines are reported by line number (never
+  echoing a community string) and block the import unless *Import the good
+  lines* is ticked; switches already listed are skipped unless *Replace the
+  community string* is ticked. Template download, 2,000-line / 1 MB limit,
+  `SWITCH_IMPORT` audit line.
+- **`install.sh` sets everything up**: creates `venv/` and installs the
+  packages as the run user, and on the first run asks for the database,
+  sign-in schema, SNMP community, starting switches and listen address,
+  generates `SECRET_KEY` and writes `.env` (chmod 600). Passwords are
+  URL-encoded into `DATABASE_URL`; an existing `.env` is never touched.
+- **Logo**: a police-dog badge (`static/img/logo.svg`) in the masthead, on
+  the sign-in page and as the favicon.
+
+### Fixed
+- Production now refuses the `.env.example` placeholder `SECRET_KEY`
+  (`change-me-to-a-random-string`), not only the built-in default.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`
+(no new packages, no schema change).
+
+---
+
 ## [1.0.0] — 2026-12-09
 
 First release, onboarded from the "Switchwatch" concept build (kept as the

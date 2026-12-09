@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}PortPatrol{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/logo.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
   {% block head %}{% endblock %}
 </head>
 <body>
   <header class="masthead">
-    <a class="brand" href="{{ url_for('main.dashboard') }}">PortPatrol</a>
+    <a class="brand" href="{{ url_for('main.dashboard') }}"><img src="{{ url_for('static', filename='img/logo.svg') }}" alt="" width="30" height="30">PortPatrol</a>
     <nav aria-label="Main">
       <a href="{{ url_for('main.dashboard') }}" {% if request.endpoint == 'main.dashboard' %}aria-current="page"{% endif %}>Overview</a>
       <a href="{{ url_for('main.switches_page') }}" {% if request.endpoint == 'main.switches_page' %}aria-current="page"{% endif %}>Switches</a>

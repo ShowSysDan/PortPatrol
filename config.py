@@ -25,6 +25,7 @@ def _float(name, default):
 
 class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY", "change-me-in-production")
+    MAX_CONTENT_LENGTH = 1024 * 1024              # uploads (switch CSV import)
 
     # ---- database -----------------------------------------------------------
     # postgresql://USER:PASSWORD@HOST:PORT/DATABASE  (the shared family database)
@@ -77,7 +78,7 @@ class ProductionConfig(Config):
 
     @classmethod
     def check(cls):
-        if cls.SECRET_KEY in (None, "", "change-me-in-production"):
+        if cls.SECRET_KEY in (None, "", "change-me-in-production", "change-me-to-a-random-string"):
             raise RuntimeError(
                 "SECRET_KEY must be set to a long random value in production "
                 "(.env). Generate one with: python3 -c \"import secrets; print(secrets.token_hex(32))\"")
