@@ -6,6 +6,81 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.0] — 2026-12-09
+
+### Changed
+- **Restarting the service installs the Python requirements.** The systemd
+  unit runs `venv/bin/pip install -r requirements.txt` before gunicorn
+  (`ExecStartPre`), so an update is just `git pull` and
+  `sudo systemctl restart portpatrol`. With nothing new to install it takes
+  under a second and needs no network. If pip fails (PyPI unreachable) the
+  error goes to the journal and PortPatrol starts with the packages it has
+  (start timeout raised to 5 minutes for big downloads).
+
+Deploy: PortPatrol server — this once, because the unit file changes:
+`cd ~/PortPatrol && git pull && sudo bash install.sh` (keeps `.env`, rewrites
+the unit, installs requirements, restarts). After that every update is
+`git pull` + `sudo systemctl restart portpatrol`.
+
+---
+
+## [1.7.0] — 2026-12-09
+
+### Added
+- **Top issues box** at the top of the Overview: what needs looking at now,
+  worst first: switches not responding (with the error and when they last
+  answered), optics with no light, optics below the floor (furthest below
+  first, with how many dB under), then ports with new errors in the last
+  15 minutes (most first, with the 24-hour total). Up to 10, with a count
+  and "and N more below". Each links to its switch page. Shows *Nothing
+  needs attention* when all is well. Updates live with the rest of the page.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
+## [1.6.0] — 2026-12-09
+
+### Added
+- **Pages update themselves.** Overview, Switches and the switch pages
+  check `/api/changes` (a fingerprint of the switch list, which every
+  committed poll and every add / pause / remove changes) every 10 seconds
+  and, when it moves, redraw their status, tables and charts in place: no
+  reload, no flicker. Forms, open panels, flash messages and the time range
+  are left alone. A region holding the keyboard focus is updated once
+  you've moved on. Open "Show as table" panels under the charts stay open.
+- Footer status: *Live, updated <time>*, or *Live updates paused: the
+  database is unreachable / the server is not reachable* while it can't
+  check (it keeps retrying and recovers by itself). Background tabs stop
+  checking until shown again. An expired sign-in sends the page to the
+  sign-in screen.
+
+### Changed
+- The Overview no longer reloads the whole page every poll interval
+  (`meta refresh`). The live update replaces it.
+- The switch page's chart script reads its data URL from a `data-` attribute
+  instead of an inline script, and no longer adds a resize handler per load.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+Open pages pick it up on their next reload (Ctrl+F5 if the browser cached the old script).
+
+---
+
+## [1.5.0] — 2026-12-09
+
+### Added
+- **Sort the Switches page** by name, address or status: click a column
+  heading, click again to reverse. Addresses sort numerically
+  (10.0.0.9 before 10.0.0.10), hostnames after the IPs. Status sorts
+  problems first: not responding, waiting for first poll, paused,
+  responding; switches with the same status stay A–Z by name. The order is
+  in the URL, so it can be bookmarked, and Pause / Resume / Remove return
+  to the same order.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.4.0] — 2026-12-09
 
 ### Fixed

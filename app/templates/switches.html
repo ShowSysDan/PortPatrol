@@ -1,6 +1,15 @@
 {% extends "base.html" %}
 {% from "_macros.html" import status with context %}
 {% block title %}Switches | PortPatrol{% endblock %}
+{% macro sort_th(key, label) -%}
+  {%- set active = sort == key -%}
+  {%- set next_desc = active and not desc -%}
+  <th scope="col" {% if active %}aria-sort="{{ 'descending' if desc else 'ascending' }}"{% endif %}>
+    <a class="sort{% if active %} active{% endif %}"
+       href="{{ url_for('main.switches_page', sort=key, dir='desc' if next_desc else None) }}">{{ label }}<span class="sort-mark" aria-hidden="true">{% if active %}{{ ' ▼' if desc else ' ▲' }}{% endif %}</span></a>
+  </th>
+{%- endmacro %}
+{% block live %} data-live="{{ url_for('main.changes') }}"{% endblock %}
 {% block content %}
 <section class="switch switch-detail">
   <div class="switch-head"><h1>Switches</h1></div>
@@ -39,10 +48,11 @@
   <p class="hint">Only PortPatrol administrators can add, pause or remove switches.</p>
   {% endif %}
 
+  <div data-live-region="list">
   {% if switches %}
   <div class="table-wrap"><table class="data">
     <thead>
-      <tr><th scope="col">Name</th><th scope="col">Address</th><th scope="col">Community</th><th scope="col">Status</th>{% if can_manage %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}</tr>
+      <tr>{{ sort_th('name', 'Name') }}{{ sort_th('ip', 'Address') }}<th scope="col">Community</th>{{ sort_th('status', 'Status') }}{% if can_manage %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}</tr>
     </thead>
     <tbody>
       {% for s in switches %}
@@ -56,11 +66,13 @@
         <td class="actions">
           <form method="post" action="{{ url_for('main.switch_toggle', switch_id=s.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="sort" value="{{ sort }}">{% if desc %}<input type="hidden" name="dir" value="desc">{% endif %}
             <button type="submit" class="quiet">{{ 'Pause polling' if s.enabled else 'Resume polling' }}</button>
           </form>
           <form method="post" action="{{ url_for('main.switch_remove', switch_id=s.id) }}"
                 data-confirm="Remove {{ s.name or s.ip }} and all of its stored history?">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="sort" value="{{ sort }}">{% if desc %}<input type="hidden" name="dir" value="desc">{% endif %}
             <button type="submit" class="quiet danger">Remove</button>
           </form>
         </td>
@@ -70,5 +82,6 @@
     </tbody>
   </table></div>
   {% else %}<p class="empty">No switches yet.{% if can_manage %} Add one above to start polling.{% endif %}</p>{% endif %}
+  </div>
 </section>
 {% endblock %}

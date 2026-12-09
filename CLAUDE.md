@@ -66,5 +66,6 @@ needs redeploying. Same commit as the change.
 
 ## Deploy
 One target: the PortPatrol server.
-`cd ~/PortPatrol && git pull && venv/bin/pip install -r requirements.txt && sudo systemctl restart portpatrol`
-(`sudo bash install.sh` again only when the unit / bind address changes).
+`cd ~/PortPatrol && git pull && sudo systemctl restart portpatrol`
+(the unit's `ExecStartPre` pip-installs requirements.txt on every start;
+`sudo bash install.sh` again only when the unit / bind address changes).

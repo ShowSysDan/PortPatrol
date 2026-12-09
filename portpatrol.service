@@ -13,6 +13,12 @@ User=YOUR_USER
 Group=YOUR_USER
 WorkingDirectory=/home/YOUR_USER/PortPatrol
 EnvironmentFile=/home/YOUR_USER/PortPatrol/.env
+# Install requirements.txt on every start, so "git pull" + "systemctl restart"
+# picks up new or changed packages. Packages already installed need no network.
+# The leading "-": if pip fails (say PyPI is unreachable) the failure is logged
+# and PortPatrol starts with the packages it already has.
+ExecStartPre=-/home/YOUR_USER/PortPatrol/venv/bin/pip install --quiet --no-input --disable-pip-version-check -r /home/YOUR_USER/PortPatrol/requirements.txt
+TimeoutStartSec=300
 ExecStart=/home/YOUR_USER/PortPatrol/venv/bin/gunicorn \
     --workers 1 \
     --threads 4 \

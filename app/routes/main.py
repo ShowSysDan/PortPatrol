@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
+import ipaddress
 import logging
 from datetime import datetime, timezone
 
@@ -94,6 +95,44 @@ ERROR_SUMS = (
 
 # ---- pages ---------------------------------------------------------------------------
 
+TOP_ISSUES = 10                         # shown in the Overview's top-issues box
+
+
+def top_issues(switches, optics, error_ports):
+    """What needs looking at now, worst first: switches not responding, optics
+    with no light, optics below the floor (furthest below first), then ports
+    with new errors in the last 15 minutes (most first). Same rules as the
+    rest of the Overview, so the box and the switch sections agree."""
+    names = {s["id"]: s["name"] or s["ip"] for s in switches}
+    issues = []
+    for s in switches:
+        if switch_state(s)[0] == "down":
+            issues.append({"rank": (0, 0), "switch_id": s["id"], "where": names[s["id"]],
+                           "port": None, "alias": None, "what": "Not responding",
+                           "detail": s["last_error"], "since": s["last_ok_at"], "never": not s["last_ok_at"]})
+    floor = settings.get("rx_min_dbm")
+    for o in optics:
+        if o["switch_id"] not in names or optic_state(o)[0] != "down":
+            continue
+        if o["los"]:
+            rank, what, detail = (1, 0), "No light", None
+        else:
+            rank, what = (2, o["rx_dbm"] - floor), "Optic below floor"
+            detail = "%.2f dBm, %.1f dB under the %g dBm floor" % (o["rx_dbm"], floor - o["rx_dbm"], floor)
+        issues.append({"rank": rank, "switch_id": o["switch_id"], "where": names[o["switch_id"]],
+                       "port": o["name"], "alias": o["alias"], "what": what, "detail": detail})
+    for p in error_ports:
+        if p["switch_id"] not in names or not p["recent"]:
+            continue
+        issues.append({"rank": (3, -p["recent"]), "switch_id": p["switch_id"],
+                       "where": names[p["switch_id"]], "port": p["name"], "alias": p["alias"],
+                       "what": "New port errors",
+                       "detail": "{:,} in the last 15 minutes, {:,} in 24 hours".format(
+                           int(p["recent"]), int(p["day"]))})
+    issues.sort(key=lambda i: (i["rank"], i["where"].lower(), i["port"] or ""))
+    return issues
+
+
 @main_bp.get("/")
 def dashboard():
     switches = dbm.query(
@@ -120,8 +159,10 @@ def dashboard():
         "erroring": sum(1 for row in error_ports if row["recent"] > 0),
         "low_optics": sum(1 for o in optics if optic_state(o)[0] == "down"),
     }
+    issues = top_issues(switches, optics, error_ports)
     return render_template("dashboard.html", switches=switches, by_switch=by_switch,
-                           summary=summary)
+                           summary=summary, issues=issues[:TOP_ISSUES],
+                           more_issues=max(0, len(issues) - TOP_ISSUES))
 
 
 @main_bp.get("/switch/<int:switch_id>")
@@ -145,6 +186,24 @@ def switch_page(switch_id):
         if (p["rx_errors"] or 0) + (p["tx_errors"] or 0) > 0 or p["id"] in optic_ports]
     return render_template("switch.html", s=rows[0], ports=shown, port_total=len(ports),
                            optics=optics, hours=hours, ranges=RANGES, show_all=show_all)
+
+
+@main_bp.get("/api/changes")
+def changes():
+    """A fingerprint of the switch list that changes whenever anything shown
+    on the pages might have: the poller stamps last_poll_at in the same
+    transaction as a switch's results, and adding, pausing or removing a
+    switch changes the list. Live pages (static/js/app.js) check it and
+    re-fetch themselves when it moves."""
+    row = dbm.query(
+        "SELECT md5(coalesce(string_agg(id || ':' || enabled || ':'"
+        "   || coalesce(extract(epoch FROM last_poll_at)::text, '') || ':'"
+        "   || (community IS NOT NULL) || ':' || md5(coalesce(last_error, ''))"
+        "   || ':' || md5(coalesce(name, '')), ',' ORDER BY id), '')) AS token"
+        "  FROM switches")
+    resp = jsonify({"token": row[0]["token"]})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @main_bp.get("/api/switch/<int:switch_id>/history")
@@ -197,13 +256,52 @@ def history(switch_id):
 
 # ---- the list of switches ---------------------------------------------------------------
 
+# Status order, problems first: not responding, waiting, paused, responding.
+_STATUS_RANK = {"Not responding": 0, "Waiting for first poll": 1, "Polling paused": 2,
+                "Responding": 3}
+
+
+def _name_key(s):
+    return (s["name"] or s["ip"]).lower()
+
+
+def _ip_key(s):
+    """IPv4 addresses in numeric order (10.0.0.9 before 10.0.0.10), hostnames after."""
+    try:
+        return (0, int(ipaddress.ip_address(s["ip"])), "")
+    except ValueError:
+        return (1, 0, s["ip"].lower())
+
+
+SWITCH_SORTS = {
+    "name": lambda s: _name_key(s),
+    "ip": _ip_key,
+    "status": lambda s: _STATUS_RANK.get(switch_state(s)[1], 9),
+}
+
+
+def _back_to_switches():
+    """Redirect to the list, keeping the sort the form was posted from."""
+    sort = request.form.get("sort")
+    args = {"sort": sort} if sort in SWITCH_SORTS and sort != "name" else {}
+    if request.form.get("dir") == "desc":
+        args["dir"] = "desc"
+    return redirect(url_for("main.switches_page", **args))
+
+
 @main_bp.get("/switches")
 def switches_page():
+    sort = request.args.get("sort", "name")
+    if sort not in SWITCH_SORTS:
+        sort = "name"
+    desc = request.args.get("dir") == "desc"
     switches = dbm.query(
         "SELECT id, ip, name, enabled, last_poll_at, last_ok_at, last_error,"
         "       community IS NOT NULL AS own_community"
-        "  FROM switches ORDER BY lower(coalesce(name, ip))")
-    return render_template("switches.html", switches=switches)
+        "  FROM switches")
+    switches.sort(key=_name_key)               # ties stay A-Z by name either way
+    switches.sort(key=SWITCH_SORTS[sort], reverse=desc)
+    return render_template("switches.html", switches=switches, sort=sort, desc=desc)
 
 
 def _community_ok(community) -> bool:
@@ -342,7 +440,7 @@ def switch_toggle(switch_id):
         abort(404)
     audit.info("%s id=%d ip=%s actor=%s", "SWITCH_RESUME" if row["enabled"] else "SWITCH_PAUSE",
                switch_id, row["ip"], g.current_user.get("username"))
-    return redirect(url_for("main.switches_page"))
+    return _back_to_switches()
 
 
 @main_bp.post("/switches/<int:switch_id>/remove")
@@ -356,4 +454,4 @@ def switch_remove(switch_id):
     audit.info("SWITCH_REMOVE id=%d ip=%s name=%r actor=%s", switch_id, row["ip"],
                row["name"], g.current_user.get("username"))
     flash("Removed %s and its history." % (row["name"] or row["ip"]), "info")
-    return redirect(url_for("main.switches_page"))
+    return _back_to_switches()

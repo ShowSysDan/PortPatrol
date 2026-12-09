@@ -150,6 +150,12 @@ User=${RUN_USER}
 Group=${RUN_USER}
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=${APP_DIR}/.env
+# Install requirements.txt on every start, so "git pull" + "systemctl restart"
+# picks up new or changed packages. Packages already installed need no network.
+# The leading "-": if pip fails (say PyPI is unreachable) the failure is logged
+# and PortPatrol starts with the packages it already has.
+ExecStartPre=-${APP_DIR}/venv/bin/pip install --quiet --no-input --disable-pip-version-check -r ${APP_DIR}/requirements.txt
+TimeoutStartSec=300
 # One worker: it runs the SNMP poller thread. (More workers are safe, since only
 # one process per database polls, but they add nothing for this app.)
 ExecStart=${APP_DIR}/venv/bin/gunicorn \\

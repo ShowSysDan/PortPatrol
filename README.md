@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.4.0**
+Current version: **1.8.0**
 
 ---
 
@@ -15,13 +15,21 @@ Current version: **1.4.0**
 
 | Page | Summary |
 |---|---|
-| **Overview** | Every switch by name, whether it is responding, its optics (receive / transmit dBm, temperature) and the ports that logged new errors in the last 24 hours |
+| **Overview** | A *Top issues* box first: switches not responding, optics with no light, optics below the floor (furthest below first) and ports with new errors in the last 15 minutes (most first), up to 10, each linking to its switch. Then every switch by name, whether it is responding, its optics (receive / transmit dBm, temperature) and the ports that logged new errors in the last 24 hours |
 | **Switch page** | Optical level history and new-errors-over-time charts for the last hour, 6 hours, 24 hours or 7 days, plus a port table |
-| **Switches** | The polled switches. Admins add (one at a time or many from a CSV file), pause or remove them |
+| **Switches** | The polled switches, sortable by name, address or status (click the column heading). Admins add (one at a time or many from a CSV file), pause or remove them |
 | **Settings** | Admins only: SNMP community and timing, alarm thresholds, history retention, syslog server |
 
 Charts are hand-drawn SVG with no outside libraries, so the pages work on a
 network with no internet access.
+
+Overview, Switches and the switch pages **update themselves**: every 10
+seconds the page asks `/api/changes` whether anything changed (a poll
+finished, a switch was added, paused or removed) and, if so, redraws its
+tables, status and charts in place, without a reload. A half-typed form, an
+open panel or a button you have focused is left alone. The footer shows
+*Live, updated <time>*, or *Live updates paused* while the server or database
+can't be reached. A tab in the background stops checking until you return to it.
 
 ---
 
@@ -37,7 +45,7 @@ PortPatrol/
 │   ├── extensions.py            # Flask-Limiter
 │   ├── routes/
 │   │   ├── auth.py              # /login, /logout, sign-in + CSRF hooks, admin_required
-│   │   ├── main.py              # Pages, /api/switch/<id>/history, switch list changes + CSV import
+│   │   ├── main.py              # Pages, /api/changes, /api/switch/<id>/history, switch list changes + CSV import
 │   │   └── settings.py          # /settings (admins): app settings, syslog test line
 │   ├── services/
 │   │   ├── session_service.py   # Shared DB-backed sessions (shared.app_sessions)
@@ -160,10 +168,14 @@ template.
 ### Update
 
 ```bash
-cd ~/PortPatrol && git pull && venv/bin/pip install -r requirements.txt && sudo systemctl restart portpatrol
+cd ~/PortPatrol && git pull && sudo systemctl restart portpatrol
 ```
 
-Schema changes apply on start. Logs: `sudo journalctl -u portpatrol -f`.
+Every start of the service first installs `requirements.txt` into the venv
+(`ExecStartPre`), so new or changed packages come in with the restart. When
+nothing changed it takes under a second and needs no network. If pip fails
+(PyPI unreachable), the error is in the journal and PortPatrol starts with
+the packages it has. Schema changes apply on start. Logs: `sudo journalctl -u portpatrol -f`.
 
 ### Development
 

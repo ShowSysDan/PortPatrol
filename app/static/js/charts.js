@@ -253,34 +253,71 @@ window.PortPatrol = (function () {
 
   function render(data, opticRoot, errorRoot) {
     hideTip();
+    // Keep "Show as table" open across a redraw (resize or live update).
+    var open = {};
+    [opticRoot, errorRoot].forEach(function (root) {
+      root.querySelectorAll("figure[data-key]").forEach(function (f) {
+        var d = f.querySelector("details");
+        if (d && d.open) open[f.getAttribute("data-key")] = true;
+      });
+    });
     opticRoot.textContent = ""; errorRoot.textContent = "";
     if (!data.optics.length) htmlEl("p", "empty", "No optical readings in this period.", opticRoot);
     if (!data.errors.length) htmlEl("p", "empty", "No new errors in this period.", errorRoot);
     // Add every figure first so the grid settles, then draw each chart at its real width.
     var jobs = [];
-    data.optics.forEach(function (item) { jobs.push([opticChart, htmlEl("figure", "chart", null, opticRoot), item]); });
-    data.errors.forEach(function (item) { jobs.push([errorChart, htmlEl("figure", "chart", null, errorRoot), item]); });
-    jobs.forEach(function (job) { job[0](job[1], job[2], data); });
+    function figure(root, key) {
+      var f = htmlEl("figure", "chart", null, root);
+      f.setAttribute("data-key", key);
+      return f;
+    }
+    data.optics.forEach(function (item) { jobs.push([opticChart, figure(opticRoot, "o:" + item.port), item]); });
+    data.errors.forEach(function (item) { jobs.push([errorChart, figure(errorRoot, "e:" + item.port), item]); });
+    jobs.forEach(function (job) {
+      job[0](job[1], job[2], data);
+      var d = job[1].querySelector("details");
+      if (d && open[job[1].getAttribute("data-key")]) d.open = true;
+    });
     if (data.error_ports > data.errors.length) {
       htmlEl("p", "hint", "Showing the " + data.errors.length + " ports with the most errors, of " +
              data.error_ports + ". The table below lists every port.", errorRoot);
     }
   }
 
-  function loadHistory(url, opticRoot, errorRoot) {
-    fetch(url).then(function (r) {
+  // The latest data drawn, redrawn on resize. One listener for the page's life.
+  var current = null, resizeTimer;
+  window.addEventListener("resize", function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      if (current) render(current.data, current.opticRoot, current.errorRoot);
+    }, 150);
+  });
+
+  // quiet: a background refresh. On failure it keeps the charts already
+  // drawn (the footer says live updates are paused) instead of a notice.
+  function loadHistory(url, opticRoot, errorRoot, quiet) {
+    fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function (data) {
+      current = { data: data, opticRoot: opticRoot, errorRoot: errorRoot };
       render(data, opticRoot, errorRoot);
-      var timer;
-      window.addEventListener("resize", function () {
-        clearTimeout(timer);
-        timer = setTimeout(function () { render(data, opticRoot, errorRoot); }, 150);
-      });
     }).catch(function (err) {
+      if (quiet && current) return;
       opticRoot.textContent = "";
       htmlEl("p", "note", "The chart data did not load (" + err.message + "). Reload the page to try again.", opticRoot);
+    });
+  }
+
+  // <div id="optic-charts" data-history-url="..."> draws itself, and redraws
+  // whenever the live update (app.js) brings new data.
+  var opticRoot = document.getElementById("optic-charts");
+  var errorRoot = document.getElementById("error-charts");
+  if (opticRoot && errorRoot && opticRoot.getAttribute("data-history-url")) {
+    var url = opticRoot.getAttribute("data-history-url");
+    loadHistory(url, opticRoot, errorRoot, false);
+    document.addEventListener("portpatrol:updated", function () {
+      loadHistory(url, opticRoot, errorRoot, true);
     });
   }
 

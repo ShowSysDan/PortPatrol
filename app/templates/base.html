@@ -26,7 +26,7 @@
     </div>
     {% endif %}
   </header>
-  <main>
+  <main{% block live %}{% endblock %}>
     {% if current_user.must_change_password %}
     <p class="note">Your password must be changed.
       {% if auth_forgot_url %}<a href="{{ auth_forgot_url }}" rel="noopener">Change it in 321Theater</a>{% else %}Change it in 321Theater{% endif %}
@@ -39,7 +39,7 @@
     {% endwith %}
     {% block content %}{% endblock %}
   </main>
-  <footer class="foot">PortPatrol v{{ config.PORTPATROL_VERSION }}</footer>
+  <footer class="foot">PortPatrol v{{ config.PORTPATROL_VERSION }}<span class="live-status" role="status" hidden></span></footer>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>
   {% block scripts %}{% endblock %}
 </body>
