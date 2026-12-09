@@ -2,6 +2,7 @@
 <span class="status status-{{ state }}">
   {% if state == 'ok' %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>
   {% elif state == 'down' %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+  {% elif state == 'warn' %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v6M8 12.5v.5"/></svg>
   {% else %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8"/></svg>{% endif %}
   {{ label }}
 </span>
@@ -38,4 +39,32 @@
   </thead>
   <tbody>{% for o in optics %}{{ optic_row(o) }}{% endfor %}</tbody>
 </table></div>
+{% endmacro %}
+
+{# 24 hourly bars of new errors, oldest on the left. The current hour is in
+   the error color, the rest recede. Each bar has a hover title, and the
+   whole thing a text summary for screen readers. #}
+{% macro sparkline(spark, what) %}
+<div class="spark" role="img" aria-label="{{ what }}: {{ spark.total|num }} new errors in the last 24 hours, at most {{ spark.max|num }} in one hour">
+  <svg viewBox="0 0 120 28" preserveAspectRatio="none" aria-hidden="true">
+    <line class="spark-base" x1="0" y1="27.5" x2="120" y2="27.5"/>
+    {% for b in spark.bars %}
+    <g class="spark-hit"><title>{% if b.ago == 0 %}This hour{% elif b.ago == 1 %}1 hour ago{% else %}{{ b.ago }} hours ago{% endif %}: {{ b.n|num }} new error{{ '' if b.n == 1 else 's' }}</title>
+      <rect class="spark-slot" x="{{ loop.index0 * 5 }}" y="0" width="5" height="28"/>
+      {% if b.n %}<rect class="spark-bar{% if b.ago == 0 %} now{% endif %}" x="{{ loop.index0 * 5 + 0.5 }}" y="{{ 27 - [b.pct * 0.26, 2]|max }}" width="4" height="{{ [b.pct * 0.26, 2]|max }}" rx="1"/>{% endif %}
+    </g>
+    {% endfor %}
+  </svg>
+  <div class="spark-axis" aria-hidden="true"><span>24 h ago</span><span>now</span></div>
+</div>
+{% endmacro %}
+
+{% macro tile(label, value, note, state=None, state_label=None) %}
+<div class="tile{% if state %} tile-{{ state }}{% endif %}">
+  <p class="tile-label">{{ label }}</p>
+  <p class="tile-value">{{ value }}</p>
+  {% if state_label %}<p class="tile-state">{{ status(state, state_label) }}</p>{% endif %}
+  {% if note %}<p class="tile-note">{{ note }}</p>{% endif %}
+  {{ caller() if caller }}
+</div>
 {% endmacro %}

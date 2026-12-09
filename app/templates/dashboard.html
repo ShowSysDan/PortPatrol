@@ -1,92 +1,98 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status, optics_table with context %}
+{% from "_macros.html" import status, sparkline, tile with context %}
 {% block live %} data-live="{{ url_for('main.changes') }}"{% endblock %}
 {% block content %}
 <div data-live-region="overview">
 {% if switches %}
-<section class="issues{% if not issues %} issues-clear{% endif %}" aria-labelledby="issues-title">
+<h1 class="visually-hidden">Overview</h1>
+<div class="tiles">
+  {% call tile('Switches responding', summary.responding ~ ' / ' ~ summary.polled,
+               (summary.switches - summary.polled) ~ ' paused' if summary.switches > summary.polled else 'polled every ' ~ poll_interval ~ ' s',
+               'down' if summary.down else 'idle' if summary.responding < summary.polled else 'ok',
+               (summary.down ~ ' not responding') if summary.down
+               else ((summary.polled - summary.responding) ~ ' waiting for first poll') if summary.responding < summary.polled
+               else 'All responding') %}{% endcall %}
+  {% call tile('Ports with new errors', summary.erroring, summary.errors_day|num ~ ' errors in 24 h',
+               'warn' if summary.erroring else 'ok', 'In the last 15 minutes' if summary.erroring else 'None in 15 minutes') %}
+    {{ sparkline(fleet, 'New errors on all switches') }}
+  {% endcall %}
+  {% call tile('Optics below the floor', summary.low_optics, 'of ' ~ summary.optics ~ ' optics, floor ' ~ rx_min|int ~ ' dBm',
+               'down' if summary.low_optics else 'ok', 'Low receive level' if summary.low_optics else 'All above the floor') %}{% endcall %}
+  {% call tile('Dark optics', summary.dark_optics, 'no light received',
+               'down' if summary.dark_optics else 'ok', 'Loss of signal' if summary.dark_optics else 'All lit') %}{% endcall %}
+</div>
+{% set critical = issues|selectattr('level', 'equalto', 'critical')|list %}
+<section class="issues{% if not watched %} issues-off{% elif not issues %} issues-clear{% elif not critical %} issues-warn{% endif %}" aria-labelledby="issues-title">
   <h2 id="issues-title">Top issues{% if issues %} <span class="count">{{ issues|length + more_issues }}</span>{% endif %}</h2>
   {% if issues %}
   <ol>
     {% for i in issues %}
     <li>
-      <span class="status status-{{ 'down' if i.rank[0] < 2 else 'warn' }}">
-        <svg viewBox="0 0 16 16" aria-hidden="true">{% if i.rank[0] < 2 %}<path d="M4 4l8 8M12 4l-8 8"/>{% else %}<path d="M8 3v6M8 12.5v.5"/>{% endif %}</svg>
+      <span class="status status-{{ 'down' if i.level == 'critical' else 'warn' }}">
+        <svg viewBox="0 0 16 16" aria-hidden="true">{% if i.level == 'critical' %}<path d="M4 4l8 8M12 4l-8 8"/>{% else %}<path d="M8 3v6M8 12.5v.5"/>{% endif %}</svg>
         {{ i.what }}
       </span>
       <a class="where" href="{{ url_for('main.switch_page', switch_id=i.switch_id) }}">{{ i.where }}{% if i.port %} <span class="port">port {{ i.port }}</span>{% endif %}</a>
       {% if i.alias %}<span class="alias">{{ i.alias }}</span>{% endif %}
-      <span class="detail">{{ i.detail or '' }}</span>
+      <span class="detail">{% if i.down %}{{ i.detail }}, {% if i.since %}last answered {{ i.since|ago }}{% else %}has never answered{% endif %}{% else %}{{ i.detail or '' }}{% endif %}</span>
     </li>
     {% endfor %}
   </ol>
-  {% if more_issues %}<p class="hint">And {{ more_issues }} more below.</p>{% endif %}
+  {% if more_issues %}<p class="hint">And {{ more_issues }} more on the switch pages.</p>{% endif %}
+  {% elif watched %}
+  <p>{{ status('ok', 'Nothing needs attention') }} <span class="hint">Watching for {{ watched|join(', ') }}.{% if can_manage %} <a href="{{ url_for('settings.settings_page') }}">Choose in Settings</a>.{% endif %}</span></p>
   {% else %}
-  <p>{{ status('ok', 'Nothing needs attention') }} <span class="hint">No optic is dark or under the {{ rx_min|int }} dBm floor and no port has logged new errors in the last 15 minutes.</span></p>
+  <p>{{ status('idle', 'Every kind of issue is turned off') }}{% if can_manage %} <span class="hint"><a href="{{ url_for('settings.settings_page') }}">Choose in Settings</a>.</span>{% endif %}</p>
   {% endif %}
 </section>
 {% endif %}
-<p class="lede">
-  {% if not switches %}
-    No switches yet. <a href="{{ url_for('main.switches_page') }}">Add a switch</a> to start polling.
-  {% else %}
-    {{ summary.switches }} switch{{ '' if summary.switches == 1 else 'es' }}.
-    {% if summary.down %}<strong>{{ summary.down }} not responding.</strong>{% else %}All responding.{% endif %}
-    {% if summary.erroring %}<strong>{{ summary.erroring }} port{{ '' if summary.erroring == 1 else 's' }} logged new errors in the last 15 minutes.</strong>{% else %}No new port errors in the last 15 minutes.{% endif %}
-    {% if summary.low_optics %}<strong>{{ summary.low_optics }} optic{{ '' if summary.low_optics == 1 else 's' }} below the {{ rx_min|int }} dBm floor.</strong>{% endif %}
-  {% endif %}
-</p>
-
-{% for s in switches %}
-{% set state, label = switch_state(s) %}
-{% set data = by_switch[s.id] %}
-<section class="switch">
-  <div class="switch-head">
-    <h2><a href="{{ url_for('main.switch_page', switch_id=s.id) }}">{{ s.name or s.ip }}</a></h2>
-    <div class="switch-status">
+{% if not switches %}
+<p class="lede">No switches yet. <a href="{{ url_for('main.switches_page') }}">Add a switch</a> to start polling.</p>
+{% else %}
+<h2 class="visually-hidden">Switches</h2>
+<div class="cards">
+  {% for c in cards %}
+  {% set s = c.s %}
+  {% set state, label = switch_state(s) %}
+  <article class="card card-{{ 'down' if c.rank < 2 else 'warn' if c.rank == 2 else 'ok' if state == 'ok' else 'idle' }}">
+    <header class="card-head">
+      <h3><a href="{{ url_for('main.switch_page', switch_id=s.id) }}">{{ s.name or s.ip }}</a></h3>
       {{ status(state, label) }}
-      <span class="when">{% if state == 'down' %}{% if s.last_ok_at %}last answered {{ s.last_ok_at|ago }}{% else %}has never answered{% endif %}{% elif state == 'ok' %}polled {{ s.last_ok_at|ago }}{% endif %}</span>
-    </div>
-  </div>
-  <p class="meta">
-    <span>{{ s.ip }}</span>
-    {% if s.description %}<span>{{ s.description.split(',')[0]|truncate(48) }}</span>{% endif %}
-    {% if s.port_count %}<span>{{ s.port_count }} interfaces</span>{% endif %}
-  </p>
-
-  {% if state == 'down' %}
-    <p class="note">{{ s.last_error }}. Check that SNMP is enabled, the community string is right and this server may query the switch.</p>
-  {% endif %}
-
-  <div class="switch-body">
-    <div>
-      <h3>Optics</h3>
-      {% if data.optics %}{{ optics_table(data.optics) }}
-      {% else %}<p class="empty">No optics with diagnostics.</p>{% endif %}
-    </div>
-    <div>
-      <h3>Ports with new errors, last 24 hours</h3>
-      {% if data.errors %}
-      <div class="table-wrap"><table class="data">
-        <thead>
-          <tr><th scope="col">Port</th><th scope="col" class="n">15 min</th><th scope="col" class="n">24 h</th><th scope="col" class="n">Lifetime</th></tr>
-        </thead>
-        <tbody>
-          {% for p in data.errors[:8] %}
-          <tr{% if p.recent %} class="active"{% endif %}>
-            <th scope="row">{{ p.name }}{% if p.alias %}<span class="alias">{{ p.alias }}</span>{% endif %}</th>
-            <td class="n">{% if p.recent %}{{ p.recent|num }}{% else %}<span class="zero">0</span>{% endif %}</td>
-            <td class="n">{{ p.day|num }}</td>
-            <td class="n">{{ ((p.rx_errors or 0) + (p.tx_errors or 0))|num }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table></div>
-      {% if data.errors|length > 8 %}<p class="hint">{{ data.errors|length - 8 }} more on the <a href="{{ url_for('main.switch_page', switch_id=s.id) }}">switch page</a>.</p>{% endif %}
-      {% else %}<p class="empty">None.</p>{% endif %}
-    </div>
-  </div>
-</section>
-{% endfor %}
+    </header>
+    <p class="card-meta">
+      <span>{{ s.ip }}</span>
+      {% if s.description %}<span>{{ s.description.split(',')[0]|truncate(28) }}</span>{% endif %}
+      {% if s.port_count %}<span>{{ s.port_count }} interface{{ '' if s.port_count == 1 else 's' }}</span>{% endif %}
+    </p>
+    {% if state == 'down' %}
+    <p class="card-alert">{{ s.last_error }}, {% if s.last_ok_at %}last answered {{ s.last_ok_at|ago }}{% else %}has never answered{% endif %}.</p>
+    {% endif %}
+    <dl class="figures">
+      <div><dt>Errors, 24 h</dt><dd>{{ c.errors_day|num }}</dd></div>
+      <div><dt>Erroring now</dt><dd{% if c.erroring_now %} class="warn"{% endif %}>{{ c.erroring_now }}</dd></div>
+      <div><dt>Optics low / dark</dt><dd{% if c.low_optics or c.dark_optics %} class="bad"{% endif %}>{{ c.low_optics }} / {{ c.dark_optics }}<span class="of"> of {{ c.optic_count }}</span></dd></div>
+    </dl>
+    {{ sparkline(c.spark, 'New errors on ' ~ (s.name or s.ip)) }}
+    {% if c.weakest %}
+    <p class="card-sub">Weakest optics, receive dBm</p>
+    <ul class="weakest">
+      {% for o in c.weakest %}
+      {% set ostate, olabel = optic_state(o) %}
+      <li>
+        <span class="w-port" title="{{ o.alias or '' }}">{{ o.name }}</span>
+        <div class="meter{% if ostate == 'down' %} meter-low{% endif %}" role="img"
+             aria-label="Port {{ o.name }} receive level {% if o.los %}no light{% else %}{{ o.rx_dbm|dbm }} dBm{% endif %}">
+          <div class="meter-fill" style="width: {{ 0 if o.los else o.rx_dbm|meter }}%"></div>
+          <div class="meter-floor" style="left: {{ rx_min|meter }}%"></div>
+        </div>
+        <span class="w-val{% if ostate == 'down' %} bad{% endif %}">{% if o.los %}dark{% else %}{{ o.rx_dbm|dbm }}{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% elif state == 'ok' %}<p class="card-sub">No optics with diagnostics.</p>{% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
 </div>
 {% endblock %}

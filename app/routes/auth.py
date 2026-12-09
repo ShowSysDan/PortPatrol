@@ -36,7 +36,8 @@ auth_bp = Blueprint("auth", __name__)
 logger = logging.getLogger("portpatrol.auth")
 audit = logging.getLogger("portpatrol.audit")
 
-_PUBLIC_ENDPOINTS = frozenset({"auth.login", "auth.login_post", "auth.logout", "static"})
+_PUBLIC_ENDPOINTS = frozenset({"auth.login", "auth.login_post", "auth.logout",
+                               "auth.logout_page", "static"})
 _VERDICT_KEY = "portpatrol"
 _RECHECK = timedelta(minutes=5)
 
@@ -186,6 +187,9 @@ def init_auth(app) -> None:
         if (request.endpoint or "") == "auth.login_post":
             flash("The sign-in form expired. Please try again.", "error")
             return redirect(url_for("auth.login"))
+        if (request.endpoint or "") == "auth.logout":
+            # No valid token: a stale form or a cross-site post. Sign nobody out.
+            return redirect(url_for("auth.login"))
         if _wants_json():
             return jsonify({"error": "Invalid or missing CSRF token"}), 400
         abort(400, "The form expired. Go back, reload the page and try again.")
@@ -203,6 +207,7 @@ def init_auth(app) -> None:
 # ---- routes ------------------------------------------------------------------------
 
 @auth_bp.get("/login")
+@limiter.limit("60 per minute")
 def login():
     if not auth_enabled():
         return redirect(url_for("main.dashboard"))
@@ -244,7 +249,23 @@ def login_post():
     return redirect(next_url or url_for("main.dashboard"))
 
 
-@auth_bp.route("/logout", methods=["GET", "POST"])
+@auth_bp.get("/logout")
+def logout_page():
+    """A link to /logout asks first: signing out ends the session in every
+    family app, so it must be a POST with the CSRF token, never a GET that
+    another site could trigger."""
+    if not auth_enabled():
+        return redirect(url_for("main.dashboard"))
+    try:
+        signed_in = bool(session.get("user_id")) and _current_verdict() is not None
+    except DatabaseUnavailable:
+        signed_in = bool(session.get("user_id"))
+    if not signed_in:
+        return redirect(url_for("auth.login"))
+    return render_template("login.html", next="", confirm_signout=True)
+
+
+@auth_bp.post("/logout")
 def logout():
     username = session.get("username")
     session.clear()

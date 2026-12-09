@@ -51,6 +51,10 @@ class Setting:
 FACILITIES = ("local0", "local1", "local2", "local3", "local4", "local5", "local6",
               "local7", "user", "daemon")
 
+# How the Overview's Top issues box treats each kind of problem: critical
+# (red, listed first), warning (amber, after the critical ones) or off.
+ISSUE_LEVELS = ("critical", "warning", "off")
+
 SPEC: tuple[Setting, ...] = (
     Setting("snmp_community", "SNMP polling", "Default community string", "community", "public",
             "Used for switches added without their own. Leave blank to keep the current one.",
@@ -74,6 +78,17 @@ SPEC: tuple[Setting, ...] = (
     Setting("retention_days", "Alarms", "Keep history for", "int", 30,
             "Older samples are deleted every hour.", 1, 3650, env="RETENTION_DAYS", unit="days"),
 
+    Setting("issue_no_light", "Top issues", "Optic with no light", "choice", "critical",
+            "An optic reporting loss of signal: a dark or unplugged fiber. "
+            "Set to off if you unplug things often.", choices=ISSUE_LEVELS),
+    Setting("issue_low_optic", "Top issues", "Optic below the floor", "choice", "critical",
+            "Receive level under the optic floor (above).", choices=ISSUE_LEVELS),
+    Setting("issue_port_errors", "Top issues", "New port errors", "choice", "warning",
+            "Errors counted on a port in the last 15 minutes.", choices=ISSUE_LEVELS),
+    Setting("issue_switch_down", "Top issues", "Switch not responding", "choice", "off",
+            "The switch did not answer SNMP. It always shows in its own section either way.",
+            choices=ISSUE_LEVELS),
+
     Setting("syslog_enabled", "Syslog", "Send to syslog", "bool", True,
             "Events and audit lines. Everything is in the service journal either way.",
             env="SYSLOG_ENABLED"),
@@ -85,6 +100,11 @@ SPEC: tuple[Setting, ...] = (
             env="SYSLOG_PROTOCOL"),
     Setting("syslog_facility", "Syslog", "Facility", "choice", "local0", choices=FACILITIES,
             env="SYSLOG_FACILITY"),
+    Setting("syslog_detail", "Syslog", "Send", "choice", "events",
+            "events = the event lines (SWITCH_DOWN, PORT_ERRORS, OPTIC_LOW, sign-ins, ...) "
+            "plus any warning or error, such as a failed poll. everything = also the "
+            "routine information lines. The service journal always has everything.",
+            choices=("events", "everything")),
     Setting("syslog_format", "Syslog", "Message format", "choice", "rfc5424",
             "Header sent to a syslog server, both naming the app PortPatrol. "
             "rfc5424 = modern (APP-NAME field), rfc3164 = classic BSD (PortPatrol[pid]: tag).",
@@ -98,7 +118,8 @@ BY_KEY = {s.key: s for s in SPEC}
 SECRET_KEY_ROW = "_flask_secret_key"      # internal, never on the page
 
 _lock = threading.Lock()
-_cache: dict = {"values": None, "at": 0.0}
+_cache: dict = {"values": None, "at": 0.0, "fetched": 0.0}
+_apply_lock = threading.Lock()
 _listeners: list = []
 
 
@@ -159,6 +180,7 @@ def load(force: bool = False) -> dict:
     with _lock:
         if not force and _cache["values"] is not None and now - _cache["at"] < CACHE_S:
             return _cache["values"]
+    fetched_at = time.monotonic()
     rows = dbm.query("SELECT key, value FROM settings WHERE key = ANY(%s)", (list(BY_KEY),))
     values = defaults()
     for row in rows:
@@ -168,15 +190,21 @@ def load(force: bool = False) -> dict:
         except ValueError as exc:
             logger.warning("setting %s in the database is invalid (%s); using the default",
                            spec.key, exc)
-    with _lock:
-        changed = values != _cache["values"]
-        _cache.update(values=values, at=now)
-    if changed:
-        for fn in _listeners:
-            try:
-                fn(values)
-            except Exception:
-                logger.exception("settings listener failed")
+    # One at a time from here: two threads must not run the listeners at once
+    # (apply_syslog would attach two handlers), and a read that started
+    # before the cached one must not put older values back.
+    with _apply_lock:
+        with _lock:
+            if _cache["values"] is not None and fetched_at < _cache["fetched"]:
+                return _cache["values"]
+            changed = values != _cache["values"]
+            _cache.update(values=values, at=now, fetched=fetched_at)
+        if changed:
+            for fn in _listeners:
+                try:
+                    fn(values)
+                except Exception:
+                    logger.exception("settings listener failed")
     return values
 
 

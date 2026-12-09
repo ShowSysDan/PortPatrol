@@ -98,35 +98,73 @@ ERROR_SUMS = (
 TOP_ISSUES = 10                         # shown in the Overview's top-issues box
 
 
+# The kinds of problem Top issues can list, in the order they are listed
+# within one level: (setting, name shown when the box is empty).
+ISSUE_KINDS = (("issue_no_light", "dark optics"), ("issue_low_optic", "optics under the floor"),
+               ("issue_port_errors", "new port errors"), ("issue_switch_down", "switches not responding"))
+_KIND_ORDER = {key: n for n, (key, _name) in enumerate(ISSUE_KINDS)}
+
+
 def top_issues(switches, optics, error_ports):
-    """Link and fiber problems, worst first: optics with no light, optics
-    below the floor (furthest below first), then ports with new errors in the
-    last 15 minutes (most first). A switch not answering SNMP is not listed:
-    it shows on its own section below. Same rules as the rest of the
-    Overview, so the box and the switch sections agree."""
+    """The problems an admin marked critical or warning on the Settings page
+    (Top issues group): critical first, then warning. Within a level: dark
+    optics, optics below the floor (furthest below first), ports with new
+    errors in the last 15 minutes (most first), switches not responding.
+    Kinds set to off are left out. Same rules as the rest of the Overview,
+    so the box and the switch sections agree."""
+    cfg = settings.load()
     names = {s["id"]: s["name"] or s["ip"] for s in switches}
     issues = []
-    floor = settings.get("rx_min_dbm")
+
+    def add(kind, metric, switch_id, what, detail, port=None, alias=None, down_since=None):
+        level = cfg[kind]
+        if level == "off":
+            return
+        issues.append({"level": level, "rank": (level != "critical", _KIND_ORDER[kind], metric),
+                       "switch_id": switch_id, "where": names[switch_id], "port": port,
+                       "alias": alias, "what": what, "detail": detail,
+                       "down": kind == "issue_switch_down", "since": down_since})
+
+    floor = cfg["rx_min_dbm"]
     for o in optics:
         if o["switch_id"] not in names or optic_state(o)[0] != "down":
             continue
         if o["los"]:
-            rank, what, detail = (0, 0), "No light", None
+            add("issue_no_light", 0, o["switch_id"], "No light", None, o["name"], o["alias"])
         else:
-            rank, what = (1, o["rx_dbm"] - floor), "Optic below floor"
-            detail = "%.2f dBm, %.1f dB under the %g dBm floor" % (o["rx_dbm"], floor - o["rx_dbm"], floor)
-        issues.append({"rank": rank, "switch_id": o["switch_id"], "where": names[o["switch_id"]],
-                       "port": o["name"], "alias": o["alias"], "what": what, "detail": detail})
+            add("issue_low_optic", o["rx_dbm"] - floor, o["switch_id"], "Optic below floor",
+                "%.2f dBm, %.1f dB under the %g dBm floor" % (o["rx_dbm"], floor - o["rx_dbm"], floor),
+                o["name"], o["alias"])
     for p in error_ports:
         if p["switch_id"] not in names or not p["recent"]:
             continue
-        issues.append({"rank": (2, -p["recent"]), "switch_id": p["switch_id"],
-                       "where": names[p["switch_id"]], "port": p["name"], "alias": p["alias"],
-                       "what": "New port errors",
-                       "detail": "{:,} in the last 15 minutes, {:,} in 24 hours".format(
-                           int(p["recent"]), int(p["day"]))})
+        add("issue_port_errors", -p["recent"], p["switch_id"], "New port errors",
+            "{:,} in the last 15 minutes, {:,} in 24 hours".format(int(p["recent"]), int(p["day"])),
+            p["name"], p["alias"])
+    for s in switches:
+        if switch_state(s)[0] == "down":
+            add("issue_switch_down", 0, s["id"], "Not responding", s["last_error"],
+                down_since=s["last_ok_at"])
     issues.sort(key=lambda i: (i["rank"], i["where"].lower(), i["port"] or ""))
     return issues
+
+
+def watched_issues():
+    """Names of the kinds Top issues is watching, for its all-clear line."""
+    cfg = settings.load()
+    return [name for key, name in ISSUE_KINDS if cfg[key] != "off"]
+
+
+HOURS_TREND = 24                      # hourly bars in the Overview sparklines
+
+
+def _spark(counts):
+    """Sparkline data, oldest hour first: [{"h": hours ago, "n": errors, "pct": bar height}]."""
+    top = max(counts) if counts else 0
+    return {"max": top, "total": sum(counts),
+            "bars": [{"ago": HOURS_TREND - 1 - i, "n": n,
+                      "pct": round(n * 100 / top, 1) if top else 0}
+                     for i, n in enumerate(counts)]}
 
 
 @main_bp.get("/")
@@ -140,8 +178,21 @@ def dashboard():
         "  FROM ports p JOIN (" + ERROR_SUMS + ") r ON r.port_id = p.id"
         " ORDER BY r.recent DESC, r.day DESC, p.if_index")
     optics = sorted(latest_optics(), key=lambda o: o["if_index"])
+    hourly = dbm.query(
+        "SELECT p.switch_id, floor(extract(epoch FROM now() - e.ts) / 3600)::int AS ago,"
+        "       sum(e.rx_delta + e.tx_delta) AS n"
+        "  FROM error_samples e JOIN ports p ON p.id = e.port_id"
+        " WHERE e.ts > now() - make_interval(hours => %s)"
+        " GROUP BY 1, 2", (HOURS_TREND,))
 
-    by_switch = {s["id"]: {"errors": [], "optics": []} for s in switches}
+    fleet = [0] * HOURS_TREND
+    by_switch = {s["id"]: {"errors": [], "optics": [], "hours": [0] * HOURS_TREND}
+                 for s in switches}
+    for row in hourly:
+        slot = HOURS_TREND - 1 - min(max(row["ago"], 0), HOURS_TREND - 1)
+        fleet[slot] += int(row["n"])
+        if row["switch_id"] in by_switch:
+            by_switch[row["switch_id"]]["hours"][slot] += int(row["n"])
     for row in error_ports:
         if row["switch_id"] in by_switch:
             by_switch[row["switch_id"]]["errors"].append(row)
@@ -149,15 +200,43 @@ def dashboard():
         if row["switch_id"] in by_switch:
             by_switch[row["switch_id"]]["optics"].append(row)
 
+    # One card per switch: its figures, its weakest optics, and how bad it is
+    # (problems first: not responding, dark / low optic, new errors, then fine).
+    cards = []
+    for s in switches:
+        d = by_switch[s["id"]]
+        state = switch_state(s)[0]
+        bad_optics = [o for o in d["optics"] if optic_state(o)[0] == "down"]
+        dark = sum(1 for o in bad_optics if o["los"])
+        recent = sum(1 for p in d["errors"] if p["recent"])
+        weakest = sorted((o for o in d["optics"] if o["rx_dbm"] is not None or o["los"]),
+                         key=lambda o: (not o["los"], o["rx_dbm"] if o["rx_dbm"] is not None else 0))[:3]
+        rank = (0 if state == "down" else 1 if bad_optics else 2 if recent else
+                4 if state == "idle" else 3)
+        cards.append({"s": s, "rank": rank, "spark": _spark(d["hours"]),
+                      "optic_count": len(d["optics"]), "low_optics": len(bad_optics) - dark,
+                      "dark_optics": dark, "erroring_now": recent,
+                      "erroring_day": len(d["errors"]),
+                      "errors_day": sum(int(p["day"]) for p in d["errors"]),
+                      "weakest": weakest})
+    cards.sort(key=lambda c: (c["rank"], (c["s"]["name"] or c["s"]["ip"]).lower()))
+
+    bad = [o for o in optics if optic_state(o)[0] == "down"]
     summary = {
         "switches": len(switches),
+        "polled": sum(1 for s in switches if s["enabled"]),
         "down": sum(1 for s in switches if switch_state(s)[0] == "down"),
+        "responding": sum(1 for s in switches if switch_state(s)[0] == "ok"),
         "erroring": sum(1 for row in error_ports if row["recent"] > 0),
-        "low_optics": sum(1 for o in optics if optic_state(o)[0] == "down"),
+        "errors_day": sum(int(row["day"]) for row in error_ports),
+        "optics": len(optics),
+        "low_optics": sum(1 for o in bad if not o["los"]),
+        "dark_optics": sum(1 for o in bad if o["los"]),
     }
     issues = top_issues(switches, optics, error_ports)
-    return render_template("dashboard.html", switches=switches, by_switch=by_switch,
-                           summary=summary, issues=issues[:TOP_ISSUES],
+    return render_template("dashboard.html", switches=switches, cards=cards,
+                           summary=summary, fleet=_spark(fleet),
+                           issues=issues[:TOP_ISSUES], watched=watched_issues(),
                            more_issues=max(0, len(issues) - TOP_ISSUES))
 
 
@@ -208,7 +287,9 @@ def history(switch_id):
     cfg = settings.load()
     if not dbm.query("SELECT 1 FROM switches WHERE id = %s", (switch_id,)):
         abort(404)
-    hours = min(max(request.args.get("hours", 24, type=int), 1), 24 * cfg["retention_days"])
+    hours = request.args.get("hours", 24, type=int)
+    if hours not in [h for h, _label in RANGES]:     # the switch page's ranges only
+        hours = 24
     bucket = max(cfg["poll_interval"], hours * 3600 // 120)
 
     optic_rows = dbm.query(
@@ -343,7 +424,15 @@ def _parse_import(text: str):
     Columns: ip, community (optional). A header row, blank lines and lines
     starting with # are skipped. Community strings never go into a message."""
     rows, problems, seen = [], [], set()
-    for line_no, cells in enumerate(csv.reader(io.StringIO(text)), start=1):
+    lines = csv.reader(io.StringIO(text))
+    reader = enumerate(lines, start=1)
+    while True:
+        try:
+            line_no, cells = next(reader)
+        except StopIteration:
+            break
+        except csv.Error as exc:          # e.g. a field over the csv module's size limit
+            return [], [(lines.line_num, "not readable as CSV (%s)" % str(exc)[:80])]
         cells = [c.strip() for c in cells]
         if not cells or not any(cells) or cells[0].startswith("#"):
             continue

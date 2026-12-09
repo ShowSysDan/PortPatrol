@@ -186,13 +186,29 @@ def _short_error(exc: BaseException) -> str:
     return (text or type(exc).__name__)[:300]
 
 
+def poll_budget(cfg) -> float:
+    """Most seconds one switch's poll may take, all requests together. A switch
+    that answers slowly or never stops answering fails its poll at this point
+    instead of holding up every other switch."""
+    return max(60.0, float(cfg["poll_interval"]))
+
+
+async def _poll_switch(engine, switch, cfg):
+    try:
+        return await asyncio.wait_for(
+            snmp.poll_switch(engine, switch["ip"], switch["community"] or cfg["snmp_community"],
+                             cfg["snmp_timeout"], cfg["snmp_retries"]),
+            timeout=poll_budget(cfg))
+    except asyncio.TimeoutError:
+        raise RuntimeError("poll took longer than %d s" % poll_budget(cfg)) from None
+
+
 async def poll_once(engine, cfg):
     switches = dbm.query("SELECT id, ip, community, name, last_error, last_ok_at"
                          " FROM switches WHERE enabled ORDER BY id")
-    results = await asyncio.gather(
-        *(snmp.poll_switch(engine, s["ip"], s["community"] or cfg["snmp_community"],
-                           cfg["snmp_timeout"], cfg["snmp_retries"]) for s in switches),
-        return_exceptions=True)
+    snmp.forget_targets({s["ip"] for s in switches})
+    results = await asyncio.gather(*(_poll_switch(engine, s, cfg) for s in switches),
+                                   return_exceptions=True)
     now = datetime.now(timezone.utc)
     for switch, result in zip(switches, results):
         label = clean(switch["name"] or switch["ip"])
@@ -212,7 +228,9 @@ async def poll_once(engine, cfg):
                         events.insert(0, (logging.INFO, "SWITCH_UP switch=%s ip=%s",
                                           (clean(result["name"]) or label, switch["ip"])))
                     if new_errors:
-                        logger.info("switch=%s ports_with_new_errors=%d",
+                        # Every poll, every switch: debug only. The audit
+                        # events (PORT_ERRORS ...) say when something changes.
+                        logger.debug("switch=%s ports_with_new_errors=%d",
                                     clean(result["name"]) or label, new_errors)
             for level, fmt, args in events:          # committed: now tell syslog
                 audit.log(level, fmt, *args)
@@ -230,8 +248,29 @@ def prune(days: int) -> None:
         e = cur.rowcount
         cur.execute("DELETE FROM optic_samples WHERE ts < %s", (cutoff,))
         o = cur.rowcount
-    if e or o:
-        logger.info("PRUNE error_samples=%d optic_samples=%d older_than_days=%d", e, o, days)
+        # Ports a switch stopped reporting (removed module, renumbered stack):
+        # counters_at is stamped on every poll that sees the port.
+        cur.execute("DELETE FROM ports WHERE counters_at < %s", (cutoff,))
+        p = cur.rowcount
+    if e or o or p:
+        logger.info("PRUNE error_samples=%d optic_samples=%d ports=%d older_than_days=%d",
+                    e, o, p, days)
+
+
+def prune_sessions(schema: str) -> None:
+    """Expired rows in the shared session table (sign-in on only)."""
+    if not schema:
+        return
+    from app.services.session_service import prune_expired
+    try:
+        n = prune_expired(schema)
+    except DatabaseUnavailable:
+        raise
+    except Exception:
+        logger.exception("could not prune expired sessions")
+        return
+    if n:
+        logger.info("PRUNE app_sessions=%d (expired)", n)
 
 
 class _LeaderLock:
@@ -254,7 +293,10 @@ class _LeaderLock:
             conn = dbm.raw_connect()
             conn.autocommit = True
             with conn.cursor() as cur:
-                cur.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (POLLER_LOCK,))
+                # Per schema: a test install in another schema of the same
+                # database polls its own switch list.
+                cur.execute("SELECT pg_try_advisory_lock(hashtext(%s || ':' || current_schema()))",
+                            (POLLER_LOCK,))
                 got = cur.fetchone()[0]
         except DatabaseUnavailable:
             return False
@@ -278,7 +320,7 @@ class _LeaderLock:
         self._conn = None
 
 
-async def run_forever():
+async def run_forever(auth_schema: str = ""):
     from pysnmp.hlapi.v3arch.asyncio import SnmpEngine
 
     engine = SnmpEngine()
@@ -295,6 +337,7 @@ async def run_forever():
                 logger.debug("polled %d switches in %.1fs", count, time.monotonic() - started)
                 if started - last_prune > PRUNE_EVERY_S:
                     prune(cfg["retention_days"])
+                    prune_sessions(auth_schema)
                     last_prune = started
             db_down_logged = False
         except DatabaseUnavailable as exc:
@@ -306,8 +349,10 @@ async def run_forever():
         await asyncio.sleep(max(1, cfg["poll_interval"] - (time.monotonic() - started)))
 
 
-def start_in_thread():
-    thread = threading.Thread(target=lambda: asyncio.run(run_forever()),
+def start_in_thread(auth_schema: str = ""):
+    """auth_schema: the shared sign-in schema, for pruning expired sessions
+    ('' when sign-in is off)."""
+    thread = threading.Thread(target=lambda: asyncio.run(run_forever(auth_schema.strip())),
                               name="portpatrol-poller", daemon=True)
     thread.start()
     return thread

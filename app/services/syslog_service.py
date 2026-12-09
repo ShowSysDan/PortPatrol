@@ -72,6 +72,15 @@ class SyslogFormatter(logging.Formatter):
         return tag + body
 
 
+class EventsOnly(logging.Filter):
+    """Syslog detail "events": the audit lines (one per change of state, at any
+    level) and any warning or error from the rest of the app, such as a poll
+    that failed. Routine information lines stay in the journal."""
+
+    def filter(self, record):
+        return record.name == "portpatrol.audit" or record.levelno >= logging.WARNING
+
+
 class TcpSyslogHandler(logging.handlers.SysLogHandler):
     """Syslog over TCP, one message per line (RFC 6587 newline framing).
 
@@ -150,7 +159,7 @@ _syslog = {"handler": None, "target": None}
 
 def _open(target):
     """A syslog handler for (host, port, protocol, facility, format), or None."""
-    host, port, protocol, facility_name, fmt = target
+    host, port, protocol, facility_name, fmt = target[:5]
     facility = _FACILITIES.get(facility_name, logging.handlers.SysLogHandler.LOG_LOCAL0)
     if host:
         if protocol == "tcp":
@@ -162,6 +171,8 @@ def _open(target):
         handler.setFormatter(SyslogFormatter(fmt))
         return handler
     for addr in ("/dev/log", "/var/run/syslog"):
+        if not os.path.exists(addr):      # Python 3.11+ no longer fails here on its own
+            continue
         try:
             handler = logging.handlers.SysLogHandler(address=addr, facility=facility)
         except OSError:
@@ -175,7 +186,7 @@ def apply_syslog(values: dict) -> None:
     """Settings listener: (re)build the syslog handler when its settings change."""
     log = logging.getLogger("portpatrol")
     target = ((values["syslog_host"], values["syslog_port"], values["syslog_protocol"],
-               values["syslog_facility"], values["syslog_format"])
+               values["syslog_facility"], values["syslog_format"], values["syslog_detail"])
               if values["syslog_enabled"] else None)
     if target == _syslog["target"]:
         return
@@ -187,6 +198,8 @@ def apply_syslog(values: dict) -> None:
         except OSError as exc:
             log.warning("syslog: could not open handler: %s", exc)
         if handler is not None:
+            if target[5] == "events":
+                handler.addFilter(EventsOnly())
             log.addHandler(handler)
     if old is not None:
         log.removeHandler(old)
@@ -197,5 +210,5 @@ def apply_syslog(values: dict) -> None:
     elif handler is None:
         log.info("syslog: no local socket; service journal only")
     else:
-        log.info("syslog: sending to %s", "%s:%s/%s (%s)" % (target[:3] + target[4:])
+        log.info("syslog: sending %s to %s", target[5], "%s:%s/%s (%s)" % (target[:3] + target[4:5])
                  if target[0] else "this server's syslog")
