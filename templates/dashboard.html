@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status, optics_table with context %}
+{% block head %}<meta http-equiv="refresh" content="{{ poll_interval }}">{% endblock %}
+{% block content %}
+<p class="lede">
+  {% if not switches %}
+    No switches yet. <a href="{{ url_for('switches_page') }}">Add a switch</a> to start polling.
+  {% else %}
+    {{ summary.switches }} switch{{ '' if summary.switches == 1 else 'es' }}.
+    {% if summary.down %}<strong>{{ summary.down }} not responding.</strong>{% else %}All responding.{% endif %}
+    {% if summary.erroring %}<strong>{{ summary.erroring }} port{{ '' if summary.erroring == 1 else 's' }} logged new errors in the last 15 minutes.</strong>{% else %}No new port errors in the last 15 minutes.{% endif %}
+    {% if summary.low_optics %}<strong>{{ summary.low_optics }} optic{{ '' if summary.low_optics == 1 else 's' }} below the {{ rx_min|int }} dBm floor.</strong>{% endif %}
+  {% endif %}
+</p>
+
+{% for s in switches %}
+{% set state, label = switch_state(s) %}
+{% set data = by_switch[s.id] %}
+<section class="switch">
+  <div class="switch-head">
+    <h2><a href="{{ url_for('switch_page', switch_id=s.id) }}">{{ s.name or s.ip }}</a></h2>
+    <div class="switch-status">
+      {{ status(state, label) }}
+      <span class="when">{% if state == 'down' %}{% if s.last_ok_at %}last answered {{ s.last_ok_at|ago }}{% else %}has never answered{% endif %}{% elif state == 'ok' %}polled {{ s.last_ok_at|ago }}{% endif %}</span>
+    </div>
+  </div>
+  <p class="meta">
+    <span>{{ s.ip }}</span>
+    {% if s.description %}<span>{{ s.description.split(',')[0]|truncate(48) }}</span>{% endif %}
+    {% if s.port_count %}<span>{{ s.port_count }} interfaces</span>{% endif %}
+  </p>
+
+  {% if state == 'down' %}
+    <p class="note">{{ s.last_error }}. Check that SNMP is enabled, the community string is right and this computer may query the switch.</p>
+  {% endif %}
+
+  <div class="switch-body">
+    <div>
+      <h3>Optics</h3>
+      {% if data.optics %}{{ optics_table(data.optics) }}
+      {% else %}<p class="empty">No optics with diagnostics.</p>{% endif %}
+    </div>
+    <div>
+      <h3>Ports with new errors, last 24 hours</h3>
+      {% if data.errors %}
+      <div class="table-wrap"><table class="data">
+        <thead>
+          <tr><th scope="col">Port</th><th scope="col" class="n">15 min</th><th scope="col" class="n">24 h</th><th scope="col" class="n">Lifetime</th></tr>
+        </thead>
+        <tbody>
+          {% for p in data.errors[:8] %}
+          <tr{% if p.recent %} class="active"{% endif %}>
+            <th scope="row">{{ p.name }}{% if p.alias %}<span class="alias">{{ p.alias }}</span>{% endif %}</th>
+            <td class="n">{% if p.recent %}{{ p.recent|num }}{% else %}<span class="zero">0</span>{% endif %}</td>
+            <td class="n">{{ p.day|num }}</td>
+            <td class="n">{{ ((p.rx_errors or 0) + (p.tx_errors or 0))|num }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+      {% if data.errors|length > 8 %}<p class="hint">{{ data.errors|length - 8 }} more on the <a href="{{ url_for('switch_page', switch_id=s.id) }}">switch page</a>.</p>{% endif %}
+      {% else %}<p class="empty">None.</p>{% endif %}
+    </div>
+  </div>
+</section>
+{% endfor %}
+{% endblock %}

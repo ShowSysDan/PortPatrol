@@ -1,0 +1,41 @@
+{% macro status(state, label) %}
+<span class="status status-{{ state }}">
+  {% if state == 'ok' %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>
+  {% elif state == 'down' %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+  {% else %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8"/></svg>{% endif %}
+  {{ label }}
+</span>
+{% endmacro %}
+
+{% macro optic_row(o) %}
+{% set state, label = optic_state(o) %}
+<tr>
+  <th scope="row">{{ o.name }}{% if o.alias %}<span class="alias">{{ o.alias }}</span>{% endif %}
+    {% if state == 'down' %}<span class="flag">{{ status(state, label) }}</span>{% endif %}</th>
+  <td class="meter-cell">
+    <div class="meter{% if state == 'down' %} meter-low{% endif %}" role="img"
+         aria-label="Receive level {{ o.rx_dbm|dbm }} dBm on a scale from {{ meter_min|int }} to {{ meter_max|int }} dBm">
+      <div class="meter-fill" style="width: {{ o.rx_dbm|meter }}%"></div>
+      <div class="meter-floor" style="left: {{ rx_min|meter }}%"></div>
+    </div>
+  </td>
+  <td class="n">{{ o.rx_dbm|dbm }}</td>
+  <td class="n">{{ o.tx_dbm|dbm }}</td>
+  <td class="n">{% if o.temp_c is not none %}{{ '%.0f'|format(o.temp_c) }}°{% endif %}</td>
+</tr>
+{% endmacro %}
+
+{% macro optics_table(optics) %}
+<div class="table-wrap"><table class="data optics">
+  <thead>
+    <tr>
+      <th scope="col">Optic</th>
+      <th scope="col">Receive level <span class="hint">(mark shows the {{ rx_min|int }} dBm floor)</span></th>
+      <th scope="col" class="n">Rx dBm</th>
+      <th scope="col" class="n">Tx dBm</th>
+      <th scope="col" class="n">Temp C</th>
+    </tr>
+  </thead>
+  <tbody>{% for o in optics %}{{ optic_row(o) }}{% endfor %}</tbody>
+</table></div>
+{% endmacro %}
