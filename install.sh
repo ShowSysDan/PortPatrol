@@ -57,6 +57,7 @@ if [[ -f "$ENV_FILE" ]]; then
 else
   PP_DB_HOST="" PP_DB_PORT="5432" PP_DB_NAME="" PP_DB_USER="portpatrol" PP_DB_PASSWORD=""
   PP_AUTH_SCHEMA="shared" PP_COMMUNITY="public" PP_BIND="0.0.0.0:5070" PP_SEED=""
+  PP_SYSLOG_HOST="" PP_SYSLOG_PORT="514" PP_SYSLOG_PROTOCOL="udp"
   if [[ -r /dev/tty ]] && { : </dev/tty; } 2>/dev/null; then
     echo
     info "No .env yet. Answer a few questions (Enter keeps the [default])."
@@ -70,6 +71,15 @@ else
     echo "  -- SNMP"
     ask PP_COMMUNITY   "Default SNMP v2c community (not shown, Enter = public)" "$PP_COMMUNITY" secret
     ask PP_SEED        "Switches to start with, comma-separated (optional)"
+    echo "  -- Syslog server for events (switch down, port errors, low optics)"
+    ask PP_SYSLOG_HOST "Syslog server host (empty = this server's local syslog)"
+    if [[ -n "$PP_SYSLOG_HOST" ]]; then
+      ask PP_SYSLOG_PORT     "Syslog port" "$PP_SYSLOG_PORT"
+      ask PP_SYSLOG_PROTOCOL "udp or tcp" "$PP_SYSLOG_PROTOCOL"
+      [[ "$PP_SYSLOG_PROTOCOL" == "udp" || "$PP_SYSLOG_PROTOCOL" == "tcp" ]] \
+        || error "Syslog protocol must be udp or tcp."
+      [[ "$PP_SYSLOG_PORT" =~ ^[0-9]+$ ]] || error "Syslog port must be a number."
+    fi
     echo "  -- Web server"
     ask PP_BIND        "Listen address" "$PP_BIND"
     echo
@@ -77,7 +87,7 @@ else
     warn "No terminal to ask on: writing .env with placeholders."
   fi
   export PP_DB_HOST PP_DB_PORT PP_DB_NAME PP_DB_USER PP_DB_PASSWORD PP_AUTH_SCHEMA \
-         PP_COMMUNITY PP_BIND PP_SEED
+         PP_COMMUNITY PP_BIND PP_SEED PP_SYSLOG_HOST PP_SYSLOG_PORT PP_SYSLOG_PROTOCOL
   # Values travel in the environment (never on a command line) and are written
   # by Python, so passwords with quotes, $ or # need no shell escaping.
   ( umask 077; "${APP_DIR}/venv/bin/python" - "${APP_DIR}/.env.example" "$ENV_FILE" <<'PY'
@@ -113,6 +123,9 @@ values = {
     "PORTPATROL_BIND": e("PP_BIND") or None,
     "SEED_SWITCHES": e("PP_SEED", "").replace(" ", "") or None,
 }
+if e("PP_SYSLOG_HOST"):
+    values.update(SYSLOG_HOST=e("PP_SYSLOG_HOST"), SYSLOG_PORT=e("PP_SYSLOG_PORT") or "514",
+                  SYSLOG_PROTOCOL=e("PP_SYSLOG_PROTOCOL") or "udp")
 out = []
 for line in open(src, encoding="utf-8").read().splitlines():
     m = re.match(r"^#?\s?([A-Z_]+)=", line)

@@ -29,8 +29,14 @@ CREATE TABLE IF NOT EXISTS ports (
     tx_errors    BIGINT,
     counters_at  TIMESTAMPTZ,
     optic_part   TEXT,                        -- part number of the installed optic
+    error_alarm  BOOLEAN NOT NULL DEFAULT FALSE,  -- PORT_ERRORS sent, PORT_ERRORS_CLEAR not yet
+    last_new_errors_at TIMESTAMPTZ,           -- last poll that saw new errors
+    optic_alarm  TEXT,                        -- NULL, low or los: the last OPTIC_ event sent
     UNIQUE (switch_id, if_index)
 );
+ALTER TABLE ports ADD COLUMN IF NOT EXISTS error_alarm BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE ports ADD COLUMN IF NOT EXISTS last_new_errors_at TIMESTAMPTZ;
+ALTER TABLE ports ADD COLUMN IF NOT EXISTS optic_alarm TEXT;
 
 -- New errors per poll. Only polls that saw at least one new error are stored.
 CREATE TABLE IF NOT EXISTS error_samples (

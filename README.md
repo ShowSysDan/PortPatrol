@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.1.0**
+Current version: **1.2.0**
 
 ---
 
@@ -162,11 +162,13 @@ in FetchLog / the Leash `session_service.py`):
 | `SNMP_COMMUNITY` | `public` | Community for switches without their own |
 | `SNMP_TIMEOUT` / `SNMP_RETRIES` | `3` / `1` | Per request |
 | `POLL_INTERVAL` | `60` | Seconds between polls (min 10) |
-| `RX_MIN_DBM` | `-7` | Optics receiving below this are marked |
+| `RX_MIN_DBM` | `-7` | Optics receiving below this are marked and logged (`OPTIC_LOW`) |
+| `OPTIC_HYSTERESIS_DB` | `0.5` | How far above the floor an optic must get before `OPTIC_OK` |
+| `ERROR_CLEAR_MINUTES` | `15` | Quiet minutes before `PORT_ERRORS_CLEAR` |
 | `RETENTION_DAYS` | `30` | Older samples are deleted (hourly) |
 | `SEED_SWITCHES` | — | Comma list added to an empty database on first start |
 | `RUN_POLLER` | `1` | `0` serves the pages only |
-| `SYSLOG_ENABLED` / `SYSLOG_HOST` / `SYSLOG_PORT` / `SYSLOG_FACILITY` | `1` / local / `514` / `local0` | Syslog target |
+| `SYSLOG_ENABLED` / `SYSLOG_HOST` / `SYSLOG_PORT` / `SYSLOG_PROTOCOL` / `SYSLOG_FACILITY` | `1` / local / `514` / `udp` / `local0` | Syslog target |
 | `PORTPATROL_BIND` | `0.0.0.0:5070` | gunicorn listen address (read by `install.sh`) |
 
 ---
@@ -207,13 +209,42 @@ up in the gap as one sample.
 
 ---
 
-## Logging
+## Logging and events
 
 Everything goes to the journal; with `SYSLOG_ENABLED` also to syslog
-(`PortPatrol:` tag). Audit lines: `LOGIN`, `LOGIN_FAIL`, `LOGIN_DENIED`,
-`LOGOUT`, `SWITCH_ADD`, `SWITCH_IMPORT`, `SWITCH_PAUSE`, `SWITCH_RESUME`, `SWITCH_REMOVE`,
-`SWITCH_DOWN`, `SWITCH_UP`, `DENIED`, `PRUNE`, `DB_UNAVAILABLE`. Passwords,
-community strings, session ids and the database URL are never logged.
+(`PortPatrol:` tag): the local syslog, or `SYSLOG_HOST:SYSLOG_PORT` over
+`SYSLOG_PROTOCOL` (`udp` or `tcp`, newline-framed; TCP reconnects by
+itself if the server restarts). Point it at the family syslog server
+(FetchLog) to collect and alert on PortPatrol's events there.
+
+### Events
+
+Logged once when the state changes, never once per poll. The state is kept
+in the database, so a restart neither repeats nor loses an event. Problems
+are `WARNING`, recoveries `INFO`.
+
+| Event | When |
+|---|---|
+| `SWITCH_DOWN` / `SWITCH_UP` | A switch stops / starts answering SNMP |
+| `PORT_ERRORS` | A clean port logs new receive / transmit errors |
+| `PORT_ERRORS_CLEAR` | That port has logged none for `ERROR_CLEAR_MINUTES` (15) |
+| `OPTIC_LOS` | An optic reports loss of signal (no light) |
+| `OPTIC_LOW` | An optic receives below `RX_MIN_DBM` (-7 dBm) |
+| `OPTIC_OK` | Back above `RX_MIN_DBM` + `OPTIC_HYSTERESIS_DB` (0.5 dB), or the optic was removed |
+
+Every event line names the switch, IP, port and port description, e.g.
+
+```
+PortPatrol: WARNING portpatrol.audit: OPTIC_LOW switch=sw-core-1 ip=10.201.1.5 port=1/0/49 alias='Uplink to core' rx_dbm=-8.12 floor_dbm=-7.00
+```
+
+Text reported by the switch is cut to one line. On the first poll after an
+upgrade, problems that already exist are logged once.
+
+Other audit lines: `LOGIN`, `LOGIN_FAIL`, `LOGIN_DENIED`, `LOGOUT`,
+`SWITCH_ADD`, `SWITCH_IMPORT`, `SWITCH_PAUSE`, `SWITCH_RESUME`,
+`SWITCH_REMOVE`, `DENIED`, `PRUNE`, `DB_UNAVAILABLE`. Passwords, community
+strings, session ids and the database URL are never logged.
 
 ---
 
@@ -222,5 +253,4 @@ community strings, session ids and the database URL are never logged.
 - **SNMP v2c only**, which sends the community string unencrypted.
   Community strings are stored as plain text in `portpatrol.switches`.
 - Switches are polled on UDP port 161 over IPv4.
-- **No alerts pushed anywhere yet** beyond the `SWITCH_DOWN` / `SWITCH_UP`
-  syslog lines; the pages mark problems.
+- Alerting is done by the syslog server: PortPatrol only logs the events.

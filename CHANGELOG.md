@@ -6,6 +6,34 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.2.0] — 2026-12-09
+
+### Added
+- **Port and optic events to syslog**, once per change of state:
+  `PORT_ERRORS` / `PORT_ERRORS_CLEAR` (new errors on a clean port / none for
+  `ERROR_CLEAR_MINUTES`, default 15), `OPTIC_LOS`, `OPTIC_LOW` (below
+  `RX_MIN_DBM`) and `OPTIC_OK` (back above the floor plus
+  `OPTIC_HYSTERESIS_DB`, default 0.5 dB, or optic removed). Alongside the
+  existing `SWITCH_DOWN` / `SWITCH_UP`. Alarm state is stored on `ports`, so
+  restarts don't repeat or drop events, and events are logged only after the
+  poll's transaction commits.
+- **`SYSLOG_PROTOCOL=tcp`**: newline-framed TCP syslog with 3 s timeouts
+  that survives the server being down and reconnects on its own.
+- `install.sh` asks for the syslog server (host, port, udp / tcp) on the
+  first run.
+
+### Changed
+- Switch / port names and descriptions reported over SNMP are cut to one
+  line before they go into a log line.
+
+Schema: three new columns on `ports` (added automatically on start).
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+To send events to the syslog server, add `SYSLOG_HOST` (and `SYSLOG_PORT`,
+`SYSLOG_PROTOCOL`) to `.env` first.
+
+---
+
 ## [1.1.0] — 2026-12-09
 
 ### Added

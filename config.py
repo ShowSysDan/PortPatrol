@@ -56,6 +56,10 @@ class Config:
     SNMP_RETRIES = _int("SNMP_RETRIES", 1)
     POLL_INTERVAL = max(10, _int("POLL_INTERVAL", 60))   # seconds between polls
     RX_MIN_DBM = _float("RX_MIN_DBM", -7)          # optics receiving below this are marked
+    # OPTIC_LOW clears (OPTIC_OK) only once the level is this far above the floor.
+    OPTIC_HYSTERESIS_DB = max(0.0, _float("OPTIC_HYSTERESIS_DB", 0.5))
+    # PORT_ERRORS_CLEAR after this many minutes without new errors.
+    ERROR_CLEAR_MINUTES = max(1, _int("ERROR_CLEAR_MINUTES", 15))
     RETENTION_DAYS = max(1, _int("RETENTION_DAYS", 30))
     # Added to an empty switches table on first start (comma-separated).
     SEED_SWITCHES = [ip.strip() for ip in os.environ.get("SEED_SWITCHES", "").split(",") if ip.strip()]
@@ -66,6 +70,7 @@ class Config:
     SYSLOG_ENABLED = _bool("SYSLOG_ENABLED", "1")
     SYSLOG_HOST = os.environ.get("SYSLOG_HOST", "")    # empty = local /dev/log
     SYSLOG_PORT = _int("SYSLOG_PORT", 514)
+    SYSLOG_PROTOCOL = os.environ.get("SYSLOG_PROTOCOL", "udp").strip().lower()   # udp or tcp
     SYSLOG_FACILITY = os.environ.get("SYSLOG_FACILITY", "local0")
 
 
