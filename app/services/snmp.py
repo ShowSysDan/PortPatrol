@@ -33,7 +33,14 @@ OID_OPT_TEMP = OPTICS + ".2"                  # tenths of a degree C
 OID_OPT_TX = OPTICS + ".5"                    # thousandths of a dBm
 OID_OPT_RX = OPTICS + ".6"                    # thousandths of a dBm
 OID_OPT_LOS = OPTICS + ".8"                   # 1 = loss of signal
-OID_OPT_PART = "1.3.6.1.4.1.4526.10.43.1.19.1.6"
+# Module inventory, read from each SFP's ID EEPROM (same ifIndex rows).
+# Column 6 (part) was confirmed on a switch; 2, 5 and 9 follow the same
+# NETGEAR box-services MIB table (boxsSfpInfoTable).
+SFP_INFO = "1.3.6.1.4.1.4526.10.43.1.19.1"
+OID_SFP_VENDOR = SFP_INFO + ".2"              # e.g. NETGEAR, FINISAR CORP.
+OID_SFP_SERIAL = SFP_INFO + ".5"
+OID_OPT_PART = SFP_INFO + ".6"                # e.g. AXM761
+OID_SFP_TYPE = SFP_INFO + ".9"                # compliance, e.g. 10GBase-SR
 TEMP_SCALE = 10.0
 POWER_SCALE = 1000.0
 
@@ -41,7 +48,8 @@ POWER_SCALE = 1000.0
 # interfaces. A device that keeps answering past these (a hostile or broken
 # agent) fails its poll instead of growing memory or stalling the poller.
 MAX_ROWS = 4096                  # rows per table column
-MAX_TEXT = 255                   # characters kept of sysName, sysDescr, ifName, ifAlias, part
+MAX_TEXT = 255                   # characters kept of sysName, sysDescr, ifName, ifAlias
+MAX_MODULE_TEXT = 64             # characters kept of a module's vendor, part, serial, type
 MAX_INDEX = 2 ** 31 - 1          # ifIndex is 1..2^31-1
 TARGET_TTL_S = 600               # hostnames are re-resolved this often
 
@@ -106,6 +114,36 @@ async def _walk(engine, target, community, base_oid):
     return rows
 
 
+_NOT_PRINTABLE = re.compile(r"[^\x20-\x7e]+")
+
+
+def _module_text(value) -> str:
+    """SFP EEPROM text: printable ASCII only (it is space- or NUL-padded), capped."""
+    return _NOT_PRINTABLE.sub(" ", str(value)).strip()[:MAX_MODULE_TEXT]
+
+
+async def _modules(engine, target, community, ports):
+    """{ifIndex: {"vendor", "part", "serial", "type"}} for every port with a
+    module that reports a vendor or part number. None if the table could not be
+    read (then the stored inventory is left as it was)."""
+    try:
+        part = await _walk(engine, target, community, OID_OPT_PART)
+        vendor = await _walk(engine, target, community, OID_SFP_VENDOR)
+        serial = await _walk(engine, target, community, OID_SFP_SERIAL) if part or vendor else {}
+        kind = await _walk(engine, target, community, OID_SFP_TYPE) if part or vendor else {}
+    except RuntimeError:
+        return None
+    modules = {}
+    for index in set(part) | set(vendor):
+        entry = {"vendor": _module_text(vendor.get(index, "")),
+                 "part": _module_text(part.get(index, "")),
+                 "serial": _module_text(serial.get(index, "")),
+                 "type": _module_text(kind.get(index, ""))}
+        if index in ports and (entry["vendor"] or entry["part"]):
+            modules[index] = entry
+    return modules
+
+
 def _number(value, scale=1.0):
     match = re.search(r"[-+]?\d+(?:\.\d+)?", str(value))
     return float(match.group()) / scale if match else None
@@ -115,8 +153,11 @@ async def poll_switch(engine, ip, community, timeout=3.0, retries=1):
     """One full poll. Raises RuntimeError if the switch does not answer.
 
     Returns {"name", "description",
-             "ports":  {ifIndex: {"name", "alias", "link_up", "rx_errors", "tx_errors"}},
-             "optics": {ifIndex: {"rx_dbm", "tx_dbm", "temp_c", "los", "part"}}}
+             "ports":   {ifIndex: {"name", "alias", "link_up", "rx_errors", "tx_errors"}},
+             "optics":  {ifIndex: {"rx_dbm", "tx_dbm", "temp_c", "los"}},
+             "modules": {ifIndex: {"vendor", "part", "serial", "type"}} or None}
+    "modules" lists installed SFP / SFP+ modules (with or without diagnostics);
+    None means the inventory table could not be read this time.
     """
     target = await _target(ip, timeout, retries)
     name, description = await _get(engine, target, community, OID_SYS_NAME, OID_SYS_DESCR)
@@ -143,7 +184,6 @@ async def poll_switch(engine, ip, community, timeout=3.0, retries=1):
         opt_tx = await _walk(engine, target, community, OID_OPT_TX) if opt_rx else {}
         opt_temp = await _walk(engine, target, community, OID_OPT_TEMP) if opt_rx else {}
         opt_los = await _walk(engine, target, community, OID_OPT_LOS) if opt_rx else {}
-        opt_part = await _walk(engine, target, community, OID_OPT_PART) if opt_rx else {}
     except RuntimeError:
         opt_rx = {}          # no optics table; errors are still reported
     for index in opt_rx:
@@ -156,6 +196,7 @@ async def poll_switch(engine, ip, community, timeout=3.0, retries=1):
             "tx_dbm": tx_dbm,
             "temp_c": _number(opt_temp.get(index, ""), TEMP_SCALE),
             "los": opt_los.get(index) == "1",
-            "part": opt_part.get(index, ""),
         }
-    return {"name": name, "description": description, "ports": ports, "optics": optics}
+    modules = await _modules(engine, target, community, ports)
+    return {"name": name, "description": description, "ports": ports, "optics": optics,
+            "modules": modules}

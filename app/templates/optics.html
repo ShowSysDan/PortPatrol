@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status with context %}
+{% block title %}Optics | PortPatrol{% endblock %}
+{% block content %}
+<section class="switch switch-detail">
+  <div class="switch-head"><h1>Optics</h1></div>
+  <p class="meta"><span>Every SFP / SFP+ module model the switches report, by vendor and part number.
+    A model without its own receive floor uses the default, {{ '%g'|format(default_floor) }} dBm (Settings).</span></p>
+
+  {% if models %}
+  <div class="table-wrap"><table class="data models">
+    <thead>
+      <tr>
+        <th scope="col">Model</th>
+        <th scope="col" class="n">Installed</th>
+        <th scope="col" class="n">Weakest rx</th>
+        <th scope="col" class="n">Median rx</th>
+        <th scope="col" class="n">Below / dark</th>
+        <th scope="col">Receive floor</th>
+        <th scope="col">Last seen</th>
+        {% if can_manage %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for m in models %}
+      <tr{% if model and model.id == m.id %} class="active"{% endif %}>
+        <th scope="row">
+          <a href="{{ url_for('optics.optics_page', model=m.id) }}">{{ m.part or 'No part number' }}</a>
+          {% set extra = [m.vendor, m.type]|select|join(', ') %}
+          {% if extra %}<span class="alias">{{ extra }}</span>{% endif %}
+        </th>
+        <td class="n">{{ m.installed }}{% if m.installed and m.with_ddm != m.installed %}<span class="alias">{{ m.with_ddm }} with readings</span>{% endif %}</td>
+        <td class="n">{{ m.rx_low|dbm if m.rx_low is not none else '' }}</td>
+        <td class="n">{{ m.rx_mid|dbm if m.rx_mid is not none else '' }}</td>
+        <td class="n">{% if m.below or m.dark %}<span class="bad">{{ m.below }} / {{ m.dark }}</span>{% elif m.with_ddm %}<span class="zero">0 / 0</span>{% endif %}</td>
+        <td>
+          {% if can_manage %}
+          <form method="post" action="{{ url_for('optics.set_floor', model_id=m.id) }}" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="visually-hidden" for="floor-{{ m.id }}">Receive floor for {{ m.part or m.vendor }}</label>
+            <input id="floor-{{ m.id }}" name="rx_min_dbm" type="number" step="any" inputmode="decimal"
+                   min="{{ floor_spec.lo }}" max="{{ floor_spec.hi }}" class="num"
+                   value="{{ '%g'|format(m.rx_min_dbm) if m.rx_min_dbm is not none else '' }}"
+                   placeholder="{{ '%g'|format(default_floor) }} (default)">
+            <span class="unit">dBm</span>
+            <button type="submit" class="quiet">Save</button>
+          </form>
+          {% elif m.rx_min_dbm is not none %}{{ '%g'|format(m.rx_min_dbm) }} dBm
+          {% else %}{{ '%g'|format(default_floor) }} dBm <span class="alias">default</span>{% endif %}
+        </td>
+        <td>{{ m.last_seen|ago }}</td>
+        {% if can_manage %}
+        <td class="actions">
+          {% if not m.installed %}
+          <form method="post" action="{{ url_for('optics.forget', model_id=m.id) }}"
+                data-confirm="Forget {{ m.part or m.vendor }} and its receive floor?">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="quiet danger">Forget</button>
+          </form>
+          {% endif %}
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="hint">Weakest and median rx are from the latest poll of every installed module of that model that reports diagnostics.
+    Leave the floor blank to use the default.{% if can_manage %} The poller uses a new floor from its next poll.{% endif %}</p>
+  {% else %}
+  <p class="empty">No modules found yet. They are read on every poll; switches without SFP ports have none.</p>
+  {% endif %}
+
+  {% if model %}
+  <h2>Where {{ model.part or model.vendor }} is installed</h2>
+  {% if installed %}
+  <div class="table-wrap"><table class="data">
+    <thead>
+      <tr><th scope="col">Switch</th><th scope="col">Port</th><th scope="col">Link</th><th scope="col">Serial</th>
+          <th scope="col" class="n">Rx dBm</th><th scope="col" class="n">Tx dBm</th><th scope="col" class="n">Temp C</th></tr>
+    </thead>
+    <tbody>
+      {% for p in installed %}
+      {% set o = p.optic %}
+      {% if o %}{% set ostate, olabel = optic_state(o) %}{% else %}{% set ostate, olabel = 'ok', '' %}{% endif %}
+      <tr>
+        <td><a href="{{ url_for('main.switch_page', switch_id=p.switch_id) }}">{{ p.switch }}</a></td>
+        <th scope="row">{{ p.name }}{% if p.alias %}<span class="alias">{{ p.alias }}</span>{% endif %}
+          {% if ostate == 'down' %}<span class="flag">{{ status(ostate, olabel) }}</span>{% endif %}</th>
+        <td>{{ 'Up' if p.link_up else 'Down' }}</td>
+        <td>{{ p.optic_serial or '' }}</td>
+        <td class="n">{{ o.rx_dbm|dbm if o else '' }}</td>
+        <td class="n">{{ o.tx_dbm|dbm if o else '' }}</td>
+        <td class="n">{% if o and o.temp_c is not none %}{{ '%.0f'|format(o.temp_c) }}°{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty">None installed right now.</p>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

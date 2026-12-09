@@ -47,10 +47,12 @@ def create_app(config_name: str = "default") -> Flask:
 
     from app.routes.auth import auth_bp, init_auth
     from app.routes.main import main_bp
+    from app.routes.optics import optics_bp
     from app.routes.settings import settings_bp
     init_auth(app)
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
+    app.register_blueprint(optics_bp)
     app.register_blueprint(settings_bp)
 
     _register_filters(app)

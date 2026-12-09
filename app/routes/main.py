@@ -50,9 +50,10 @@ def switch_state(s):
 
 
 def optic_state(o):
+    """o needs los, rx_dbm and floor (its model's receive floor, see latest_optics)."""
     if o["los"]:
         return "down", "No light"
-    if o["rx_dbm"] is not None and o["rx_dbm"] < settings.get("rx_min_dbm"):
+    if o["rx_dbm"] is not None and o["rx_dbm"] < o["floor"]:
         return "down", "Below floor"
     return "ok", ""
 
@@ -75,15 +76,22 @@ def _shared():
 # ---- queries ----------------------------------------------------------------------
 
 def latest_optics(switch_id=None):
-    """Most recent reading for every optic seen in the last few polls."""
+    """Most recent reading for every optic seen in the last few polls, with
+    its module and floor: the model's own receive floor (Optics page), else
+    the global one. model_floor says whether the model has its own."""
+    cfg = settings.load()
     return dbm.query(
         "SELECT DISTINCT ON (o.port_id) o.port_id, o.ts, o.rx_dbm, o.tx_dbm, o.temp_c, o.los,"
-        "       p.switch_id, p.name, p.alias, p.optic_part, p.if_index"
+        "       p.switch_id, p.name, p.alias, p.optic_part, p.optic_vendor, p.optic_type,"
+        "       p.optic_serial, p.optic_model_id, p.if_index,"
+        "       m.rx_min_dbm IS NOT NULL AS model_floor,"
+        "       coalesce(m.rx_min_dbm, %s) AS floor"
         "  FROM optic_samples o JOIN ports p ON p.id = o.port_id"
+        "  LEFT JOIN optic_models m ON m.id = p.optic_model_id"
         " WHERE o.ts > now() - make_interval(secs => %s)"
         "   AND (%s::int IS NULL OR p.switch_id = %s)"
         " ORDER BY o.port_id, o.ts DESC",
-        (settings.get("poll_interval") * 5, switch_id, switch_id))
+        (cfg["rx_min_dbm"], cfg["poll_interval"] * 5, switch_id, switch_id))
 
 
 ERROR_SUMS = (
@@ -125,15 +133,19 @@ def top_issues(switches, optics, error_ports):
                        "alias": alias, "what": what, "detail": detail,
                        "down": kind == "issue_switch_down", "since": down_since})
 
-    floor = cfg["rx_min_dbm"]
     for o in optics:
         if o["switch_id"] not in names or optic_state(o)[0] != "down":
             continue
         if o["los"]:
-            add("issue_no_light", 0, o["switch_id"], "No light", None, o["name"], o["alias"])
+            add("issue_no_light", 0, o["switch_id"], "No light",
+                "Module %s" % o["optic_part"] if o["optic_part"] else None,
+                o["name"], o["alias"])
         else:
+            floor = o["floor"]
             add("issue_low_optic", o["rx_dbm"] - floor, o["switch_id"], "Optic below floor",
-                "%.2f dBm, %.1f dB under the %g dBm floor" % (o["rx_dbm"], floor - o["rx_dbm"], floor),
+                "%.2f dBm, %.1f dB under the %g dBm floor%s" % (
+                    o["rx_dbm"], floor - o["rx_dbm"], floor,
+                    " for %s" % o["optic_part"] if o["model_floor"] and o["optic_part"] else ""),
                 o["name"], o["alias"])
     for p in error_ports:
         if p["switch_id"] not in names or not p["recent"]:
@@ -237,6 +249,7 @@ def dashboard():
         "optics": len(optics),
         "low_optics": sum(1 for o in bad if not o["los"]),
         "dark_optics": sum(1 for o in bad if o["los"]),
+        "floors": sorted({o["floor"] for o in optics}),
     }
     issues = top_issues(switches, optics, error_ports)
     return render_template("dashboard.html", switches=switches, cards=cards,
@@ -263,7 +276,8 @@ def switch_page(switch_id):
     optic_ports = {o["port_id"] for o in optics}
     shown = ports if show_all else [
         p for p in ports
-        if (p["rx_errors"] or 0) + (p["tx_errors"] or 0) > 0 or p["id"] in optic_ports]
+        if (p["rx_errors"] or 0) + (p["tx_errors"] or 0) > 0 or p["id"] in optic_ports
+        or p["optic_part"] or p["optic_vendor"]]
     return render_template("switch.html", s=rows[0], ports=shown, port_total=len(ports),
                            optics=optics, hours=hours, ranges=RANGES, show_all=show_all)
 
@@ -299,12 +313,14 @@ def history(switch_id):
 
     optic_rows = dbm.query(
         "SELECT p.id, p.name, p.alias, p.optic_part, p.if_index,"
+        "       coalesce(m.rx_min_dbm, %s) AS floor,"
         "       floor(extract(epoch FROM o.ts) / %s) * %s AS t,"
         "       avg(o.rx_dbm) AS rx, avg(o.tx_dbm) AS tx, avg(o.temp_c) AS temp"
         "  FROM optic_samples o JOIN ports p ON p.id = o.port_id"
+        "  LEFT JOIN optic_models m ON m.id = p.optic_model_id"
         " WHERE p.switch_id = %s AND o.ts > now() - make_interval(hours => %s)"
-        " GROUP BY p.id, t ORDER BY p.if_index, t",
-        (bucket, bucket, switch_id, hours))
+        " GROUP BY p.id, t, m.rx_min_dbm ORDER BY p.if_index, t",
+        (cfg["rx_min_dbm"], bucket, bucket, switch_id, hours))
     error_rows = dbm.query(
         "SELECT p.id, p.name, p.alias, p.if_index,"
         "       floor(extract(epoch FROM e.ts) / %s) * %s AS t,"
@@ -319,6 +335,8 @@ def history(switch_id):
         for r in rows:
             entry = out.setdefault(r["id"], {"port": r["name"], "alias": r["alias"] or "",
                                              "part": r.get("optic_part") or "", "points": []})
+            if "floor" in r:
+                entry["floor"] = r["floor"]
             entry["points"].append(point(r))
         return list(out.values())
 

@@ -203,6 +203,9 @@ table.data { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
 .flag { display: block; font-size: 0.9rem; }
 .optics .alias { display: block; margin-left: 0; max-width: 17rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .alias { font-weight: 400; color: var(--ink-2); margin-left: 0.6rem; white-space: normal; }
+.module { display: block; font-size: 0.9rem; }
+.module-part { font-weight: 600; }
+.module .alias, .optics .module .alias { display: block; margin-left: 0; font-size: 0.85rem; max-width: 14rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .zero { color: var(--ink-2); }
 .data tr.active th { box-shadow: inset 3px 0 0 var(--warn); padding-left: 0.6rem; }
 .data tr.active td.n:nth-of-type(1), .data tr.active td.n:first-of-type { font-weight: 700; }
@@ -267,7 +270,7 @@ button.danger { color: var(--crit-text); }
   .meta span + span { margin-left: 0; padding-left: 0; border-left: 0; }
   .switch-head h1, .switch-head h2 { font-size: 1.7rem; }
   input { min-width: 0; width: 100%; }
-  .optics .meter-cell, .optics thead th:nth-child(2) { display: none; }   /* numbers over meter on phones */
+  .optics .meter-cell, .optics thead th:nth-child(3) { display: none; }   /* numbers over meter on phones */
 }
 
 /* ---- settings ---- */
@@ -283,6 +286,13 @@ button.danger { color: var(--crit-text); }
 .settings-form .field.bad input, .settings-form .field.bad select { border-color: var(--crit); }
 select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis); border-radius: 4px; padding: 0.38rem 0.5rem; }
 .unit { color: var(--ink-2); font-size: 0.9rem; }
+
+/* ---- optics page ---- */
+.inline-form { display: flex; align-items: center; gap: 0.5rem; }
+.inline-form input.num { min-width: 0; width: 9rem; padding: 0.28rem 0.5rem; }
+.data .bad { color: var(--crit-text); font-weight: 600; }
+.models .alias { display: block; margin-left: 0; font-weight: 400; }
+.models .n + td:not(.n), .models .n + th:not(.n) { padding-left: 1.4rem; }
 .syslog-test { margin: 1.6rem 0 1rem; display: flex; gap: 0.8rem; align-items: baseline; flex-wrap: wrap; }
 @media (max-width: 600px) {
   .settings-form .field { grid-template-columns: 1fr; }

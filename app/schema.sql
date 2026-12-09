@@ -18,6 +18,21 @@ CREATE TABLE IF NOT EXISTS switches (
     last_error    TEXT                        -- NULL when the last poll worked
 );
 
+-- Optic module models seen on any switch, one row per vendor and part number.
+-- Kept until an admin forgets it, since it holds that model's thresholds.
+-- rx_min_dbm NULL = the global Optic receive floor (Settings).
+CREATE TABLE IF NOT EXISTS optic_models (
+    id          SERIAL PRIMARY KEY,
+    vendor      TEXT NOT NULL DEFAULT '',
+    part        TEXT NOT NULL DEFAULT '',
+    type        TEXT,                         -- compliance code last reported, e.g. 10GBase-SR
+    first_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    rx_min_dbm  DOUBLE PRECISION,
+    UNIQUE (vendor, part)
+);
+ALTER TABLE optic_models ADD COLUMN IF NOT EXISTS rx_min_dbm DOUBLE PRECISION;
+
 CREATE TABLE IF NOT EXISTS ports (
     id           SERIAL PRIMARY KEY,
     switch_id    INTEGER NOT NULL REFERENCES switches (id) ON DELETE CASCADE,
@@ -28,7 +43,11 @@ CREATE TABLE IF NOT EXISTS ports (
     rx_errors    BIGINT,                      -- lifetime counters at the last poll
     tx_errors    BIGINT,
     counters_at  TIMESTAMPTZ,
-    optic_part   TEXT,                        -- part number of the installed optic
+    optic_part   TEXT,                        -- part number of the installed module
+    optic_vendor TEXT,                        -- vendor of the installed module
+    optic_serial TEXT,
+    optic_type   TEXT,                        -- compliance code, e.g. 10GBase-LR
+    optic_model_id INTEGER REFERENCES optic_models (id) ON DELETE SET NULL,
     error_alarm  BOOLEAN NOT NULL DEFAULT FALSE,  -- PORT_ERRORS sent, PORT_ERRORS_CLEAR not yet
     last_new_errors_at TIMESTAMPTZ,           -- last poll that saw new errors
     optic_alarm  TEXT,                        -- NULL, low or los: the last OPTIC_ event sent
@@ -37,6 +56,10 @@ CREATE TABLE IF NOT EXISTS ports (
 ALTER TABLE ports ADD COLUMN IF NOT EXISTS error_alarm BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE ports ADD COLUMN IF NOT EXISTS last_new_errors_at TIMESTAMPTZ;
 ALTER TABLE ports ADD COLUMN IF NOT EXISTS optic_alarm TEXT;
+ALTER TABLE ports ADD COLUMN IF NOT EXISTS optic_vendor TEXT;
+ALTER TABLE ports ADD COLUMN IF NOT EXISTS optic_serial TEXT;
+ALTER TABLE ports ADD COLUMN IF NOT EXISTS optic_type TEXT;
+ALTER TABLE ports ADD COLUMN IF NOT EXISTS optic_model_id INTEGER REFERENCES optic_models (id) ON DELETE SET NULL;
 
 -- New errors per poll. Only polls that saw at least one new error are stored.
 CREATE TABLE IF NOT EXISTS error_samples (

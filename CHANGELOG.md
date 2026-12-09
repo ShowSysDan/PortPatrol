@@ -6,6 +6,34 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.14.0] — 2026-12-09
+
+### Added
+- **SFP module inventory.** Every poll reads each port's module from the
+  switch (vendor, part number, serial, type such as 10GBase-LR, from
+  `1.3.6.1.4.1.4526.10.43.1.19.1`), including modules without diagnostics.
+  The switch page shows it in the optics and port tables.
+- **Optics page** (new menu item): every module model found (vendor + part
+  number), how many are installed, weakest / median receive level, how many
+  are below the floor or dark, and where each one is (click a model).
+- **Receive floor per module model.** Admins set it on the Optics page
+  (blank = the global *Optic receive floor*). Used by `OPTIC_LOW` /
+  `OPTIC_OK`, the meters, the charts' floor line, the Overview and Top
+  issues. Changes are audited (`OPTIC_MODEL_CHANGE`); a model no longer
+  installed can be forgotten (`OPTIC_MODEL_FORGET`).
+- **`OPTIC_INSERTED` / `OPTIC_REMOVED` events** (INFO) when a module appears,
+  leaves or is swapped for another (serial changes). Not logged for modules
+  already installed when upgrading. `OPTIC_` event lines now carry
+  `optic=<part number>`.
+
+### Changed
+- Schema: new table `optic_models`, new `ports` columns `optic_vendor`,
+  `optic_serial`, `optic_type`, `optic_model_id` (added on start).
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.13.0] — 2026-12-09
 
 ### Changed

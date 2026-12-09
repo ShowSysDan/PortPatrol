@@ -18,9 +18,13 @@ never once per poll:
   SWITCH_DOWN / SWITCH_UP          switch stops / starts answering SNMP
   PORT_ERRORS / PORT_ERRORS_CLEAR  a port logs new errors after being clean /
                                    has logged none for error_clear_minutes
-  OPTIC_LOS / OPTIC_LOW / OPTIC_OK no light / receive level below rx_min_dbm /
-                                   back above rx_min_dbm + optic_hysteresis_db
-                                   (or the optic was removed)
+  OPTIC_LOS / OPTIC_LOW / OPTIC_OK no light / receive level below the floor /
+                                   back above the floor + optic_hysteresis_db
+                                   (or the optic was removed). The floor is the
+                                   module model's own (Optics page), else
+                                   rx_min_dbm.
+  OPTIC_INSERTED / OPTIC_REMOVED   a module appears in / leaves a port, or is
+                                   swapped for another (serial changes)
 Thresholds, intervals and SNMP options are app settings (Settings page),
 re-read at the start of every cycle.
 The alarm state lives in ports (error_alarm, optic_alarm) so a restart does
@@ -84,13 +88,17 @@ def _alarm_events(cur, switch, result, now, error_ports, cfg):
     (level, format, args) to log once the transaction has committed."""
     events = []
     label = clean(result["name"] or switch["name"] or switch["ip"])
-    floor = cfg["rx_min_dbm"]
     clear_after = timedelta(minutes=cfg["error_clear_minutes"])
-    cur.execute("SELECT id, if_index, name, alias, error_alarm, last_new_errors_at, optic_alarm"
-                "  FROM ports WHERE switch_id = %s", (switch["id"],))
+    cur.execute("SELECT p.id, p.if_index, p.name, p.alias, p.error_alarm, p.last_new_errors_at,"
+                "       p.optic_alarm, p.optic_part, m.rx_min_dbm AS model_floor"
+                "  FROM ports p LEFT JOIN optic_models m ON m.id = p.optic_model_id"
+                " WHERE p.switch_id = %s", (switch["id"],))
     for port in cur.fetchall():
+        floor = port["model_floor"] if port["model_floor"] is not None else cfg["rx_min_dbm"]
         where = "switch=%s ip=%s port=%s alias=%r" % (
             label, switch["ip"], clean(port["name"], 32), clean(port["alias"]))
+        if port["optic_part"]:
+            where += " optic=%s" % clean(port["optic_part"], 32)
         error_alarm, last_new = port["error_alarm"], port["last_new_errors_at"]
         if port["id"] in error_ports:
             d_rx, d_tx = error_ports[port["id"]]
@@ -128,6 +136,50 @@ def _alarm_events(cur, switch, result, now, error_ports, cfg):
     return events
 
 
+def _model_ids(cur, modules, now):
+    """Add or refresh the optic_models rows for this poll's modules.
+    Returns {(vendor, part): id}."""
+    ids = {}
+    for key in sorted({(m["vendor"], m["part"]) for m in modules.values()}):
+        kind = next((m["type"] for m in modules.values()
+                     if (m["vendor"], m["part"]) == key and m["type"]), None)
+        cur.execute(
+            "INSERT INTO optic_models (vendor, part, type, first_seen, last_seen)"
+            " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (vendor, part) DO UPDATE"
+            " SET last_seen = EXCLUDED.last_seen,"
+            "     type = coalesce(EXCLUDED.type, optic_models.type) RETURNING id",
+            key + (kind, now, now))
+        ids[key] = cur.fetchone()["id"]
+    return ids
+
+
+def _module_events(switch, label, known, modules, ports):
+    """OPTIC_INSERTED / OPTIC_REMOVED for ports whose module changed."""
+    events = []
+    for index, port in ports.items():
+        old = known.get(index)
+        if old is None or old["counters_at"] is None:
+            continue                      # first sight of this port: no event
+        if old["optic_model_id"] is None and old["optic_part"]:
+            continue                      # stored before inventory existed (1.13 and older)
+        new = modules.get(index)
+        before = (old["optic_vendor"] or "", old["optic_part"] or "", old["optic_serial"] or "")
+        after = (new["vendor"], new["part"], new["serial"]) if new else ("", "", "")
+        if before == after:
+            continue
+        where = "switch=%s ip=%s port=%s alias=%r" % (
+            label, switch["ip"], clean(port["name"], 32), clean(port["alias"]))
+        if any(before):
+            events.append((logging.INFO, "OPTIC_REMOVED %s vendor=%r part=%r serial=%r",
+                           (where, clean(before[0], 32), clean(before[1], 32),
+                            clean(before[2], 32))))
+        if new:
+            events.append((logging.INFO, "OPTIC_INSERTED %s vendor=%r part=%r serial=%r type=%r",
+                           (where, clean(new["vendor"], 32), clean(new["part"], 32),
+                            clean(new["serial"], 32), clean(new["type"], 32))))
+    return events
+
+
 def store(cur, switch, result, now, cfg):
     """Write one switch's poll result (inside the caller's transaction).
     Returns (ports with new errors, events to log after commit)."""
@@ -136,25 +188,47 @@ def store(cur, switch, result, now, cfg):
         " last_ok_at = %s, last_error = NULL WHERE id = %s",
         (result["name"] or None, result["description"] or None, now, now, switch["id"]))
 
-    cur.execute("SELECT id, if_index, rx_errors, tx_errors, counters_at FROM ports"
-                " WHERE switch_id = %s", (switch["id"],))
+    cur.execute("SELECT id, if_index, rx_errors, tx_errors, counters_at, optic_vendor,"
+                "       optic_part, optic_serial, optic_type, optic_model_id"
+                "  FROM ports WHERE switch_id = %s", (switch["id"],))
     known = {row["if_index"]: row for row in cur.fetchall()}
 
     rows = [(switch["id"], index, p["name"], p["alias"] or None, p["link_up"],
-             p["rx_errors"], p["tx_errors"], now,
-             result["optics"].get(index, {}).get("part") or None)
+             p["rx_errors"], p["tx_errors"], now)
             for index, p in result["ports"].items()]
     if rows:
         cur.executemany(
             "INSERT INTO ports (switch_id, if_index, name, alias, link_up, rx_errors, tx_errors,"
-            " counters_at, optic_part) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " counters_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (switch_id, if_index) DO UPDATE SET name = EXCLUDED.name,"
             " alias = EXCLUDED.alias, link_up = EXCLUDED.link_up, rx_errors = EXCLUDED.rx_errors,"
-            " tx_errors = EXCLUDED.tx_errors, counters_at = EXCLUDED.counters_at,"
-            " optic_part = EXCLUDED.optic_part", rows)
+            " tx_errors = EXCLUDED.tx_errors, counters_at = EXCLUDED.counters_at", rows)
 
     cur.execute("SELECT id, if_index FROM ports WHERE switch_id = %s", (switch["id"],))
     port_ids = {row["if_index"]: row["id"] for row in cur.fetchall()}
+
+    # Module inventory. None = not readable this poll: keep what is stored.
+    module_events = []
+    modules = result.get("modules")
+    if modules is not None:
+        model_ids = _model_ids(cur, modules, now)
+        updates = []
+        for index in result["ports"]:
+            m = modules.get(index)
+            new = ((m["vendor"] or None, m["part"] or None, m["serial"] or None,
+                    m["type"] or None, model_ids[(m["vendor"], m["part"])])
+                   if m else (None, None, None, None, None))
+            old = known.get(index)
+            if old is None or new != (old["optic_vendor"], old["optic_part"], old["optic_serial"],
+                                      old["optic_type"], old["optic_model_id"]):
+                updates.append(new + (port_ids[index],))
+        if updates:
+            cur.executemany("UPDATE ports SET optic_vendor = %s, optic_part = %s,"
+                            " optic_serial = %s, optic_type = %s, optic_model_id = %s"
+                            " WHERE id = %s", updates)
+        module_events = _module_events(
+            switch, clean(result["name"] or switch["name"] or switch["ip"]),
+            known, modules, result["ports"])
 
     error_rows = []
     for index, p in result["ports"].items():
@@ -176,8 +250,8 @@ def store(cur, switch, result, now, cfg):
     if optic_rows:
         cur.executemany("INSERT INTO optic_samples (port_id, ts, rx_dbm, tx_dbm, temp_c, los)"
                         " VALUES (%s, %s, %s, %s, %s, %s)", optic_rows)
-    events = _alarm_events(cur, switch, result, now,
-                           {r[0]: (r[2], r[3]) for r in error_rows}, cfg)
+    events = module_events + _alarm_events(cur, switch, result, now,
+                                           {r[0]: (r[2], r[3]) for r in error_rows}, cfg)
     return len(error_rows), events
 
 

@@ -17,7 +17,7 @@
                'warn' if summary.erroring else 'ok', 'In the last 15 minutes' if summary.erroring else 'None in 15 minutes') %}
     {{ sparkline(fleet, 'New errors on all switches') }}
   {% endcall %}
-  {% call tile('Optics below the floor', summary.low_optics, 'of ' ~ summary.optics ~ ' optics, floor ' ~ rx_min|int ~ ' dBm',
+  {% call tile('Optics below the floor', summary.low_optics, 'of ' ~ summary.optics ~ ' optics, ' ~ ('floor ' ~ '%g'|format(summary.floors[0]) ~ ' dBm' if summary.floors|length == 1 else 'floor set per module model' if summary.floors else 'floor ' ~ '%g'|format(rx_min) ~ ' dBm'),
                'down' if summary.low_optics else 'ok', 'Low receive level' if summary.low_optics else 'All above the floor') %}{% endcall %}
   {% call tile('Dark optics', summary.dark_optics, 'no light received',
                'down' if summary.dark_optics else 'ok', 'Loss of signal' if summary.dark_optics else 'All lit') %}{% endcall %}
@@ -80,11 +80,11 @@
       {% for o in c.weakest %}
       {% set ostate, olabel = optic_state(o) %}
       <li>
-        <span class="w-port" title="{{ o.alias or '' }}">{{ o.name }}</span>
+        <span class="w-port" title="{{ o.alias or '' }}{% if o.optic_part %} ({{ o.optic_part }}){% endif %}">{{ o.name }}</span>
         <div class="meter{% if ostate == 'down' %} meter-low{% endif %}" role="img"
              aria-label="Port {{ o.name }} receive level {% if o.los %}no light{% else %}{{ o.rx_dbm|dbm }} dBm{% endif %}">
           <div class="meter-fill" style="width: {{ 0 if o.los else o.rx_dbm|meter }}%"></div>
-          <div class="meter-floor" style="left: {{ rx_min|meter }}%"></div>
+          <div class="meter-floor" style="left: {{ o.floor|meter }}%"></div>
         </div>
         <span class="w-val{% if ostate == 'down' %} bad{% endif %}">{% if o.los %}dark{% else %}{{ o.rx_dbm|dbm }}{% endif %}</span>
       </li>

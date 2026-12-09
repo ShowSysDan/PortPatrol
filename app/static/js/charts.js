@@ -122,17 +122,18 @@ window.PortPatrol = (function () {
     });
     htmlEl("span", null, "dBm" + (item.part ? ", " + item.part : ""), sub);
 
-    var pts = item.points, values = [data.rx_min];
+    var floor = item.floor != null ? item.floor : data.rx_min;   // the module model's own, else global
+    var pts = item.points, values = [floor];
     pts.forEach(function (p) { if (p[1] != null) values.push(p[1]); if (p[2] != null) values.push(p[2]); });
     var lo = Math.floor(Math.min.apply(null, values) - 0.5), hi = Math.ceil(Math.max.apply(null, values) + 0.5);
     var f = frame(fig, { from: data.from, to: data.to, label: item.port + " optical level over time" },
                   lo, hi, function (v) { return v.toFixed(0); });
 
     // the alert floor
-    svgEl("line", { x1: f.m.l, x2: f.W - f.m.r, y1: f.y(data.rx_min), y2: f.y(data.rx_min),
+    svgEl("line", { x1: f.m.l, x2: f.W - f.m.r, y1: f.y(floor), y2: f.y(floor),
                     stroke: cssVar("--ink-2"), "stroke-width": 1 }, f.svg);
-    svgEl("text", { x: f.m.l + 4, y: f.y(data.rx_min) - 5, "class": "halo" }, f.svg)
-      .textContent = "receive floor " + data.rx_min + " dBm";
+    svgEl("text", { x: f.m.l + 4, y: f.y(floor) - 5, "class": "halo" }, f.svg)
+      .textContent = "receive floor " + floor + " dBm";
 
     series.forEach(function (s) {
       var d = "", prev = null, last = null;

@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.13.0**
+Current version: **1.14.0**
 
 ---
 
@@ -16,7 +16,8 @@ Current version: **1.13.0**
 | Page | Summary |
 |---|---|
 | **Overview** | A dashboard, using the full window width (up to 1800 px). Four tiles across the top: switches responding, ports with new errors (with a 24-hour error trend), optics below the floor and dark optics. Then the *Top issues* box (the problems you set to critical or warning in Settings, critical first, up to 10). Then a card per switch, link problems first (optic trouble, then new port errors, then fine, then paused, then switches not answering SNMP, which are shown in grey: switch uptime is watched by other tools): status, errors in 24 h, ports erroring now, optics low / dark, an hourly error trend and its three weakest optics on a meter. Click a switch for its charts and full tables |
-| **Switch page** | Optical level history and new-errors-over-time charts for the last hour, 6 hours, 24 hours or 7 days, plus a port table |
+| **Switch page** | Optics now (with each port's module: part number, vendor, type, serial, and its receive floor), optical level history and new-errors-over-time charts for the last hour, 6 hours, 24 hours or 7 days, plus a port table with the module in each port |
+| **Optics** | Every SFP / SFP+ module model found (vendor + part number, e.g. NETGEAR AXM762 10GBase-LR): how many are installed, weakest and median receive level, how many are below the floor or dark. Click a model for where each one is installed. Admins give a model its own receive floor (an LR optic's floor is not an SR's), or forget a model no longer installed |
 | **Switches** | The polled switches, sortable by name, address or status (click the column heading). Admins add (one at a time or many from a CSV file), pause or remove them |
 | **Settings** | Admins only: SNMP community and timing, alarm thresholds, history retention, syslog server |
 
@@ -46,6 +47,7 @@ PortPatrol/
 │   ├── routes/
 │   │   ├── auth.py              # /login, /logout, sign-in + CSRF hooks, admin_required
 │   │   ├── main.py              # Pages, /api/changes, /api/switch/<id>/history, switch list changes + CSV import
+│   │   ├── optics.py            # /optics: module models, per-model receive floor (admins)
 │   │   └── settings.py          # /settings (admins): app settings, syslog test line
 │   ├── services/
 │   │   ├── session_service.py   # Shared DB-backed sessions (shared.app_sessions)
@@ -285,7 +287,22 @@ lines can be deleted. `SEED_SWITCHES` is gone; use the CSV import.
 | Port name / description / link | `ifName`, `ifAlias`, `ifOperStatus` |
 | Receive / transmit errors | `ifInErrors`, `ifOutErrors` |
 | Optics temperature, tx, rx, loss of signal | `1.3.6.1.4.1.4526.10.43.1.18.1` columns 2, 5, 6, 8 |
-| Optic part number | `1.3.6.1.4.1.4526.10.43.1.19.1.6` |
+| Module vendor, serial, part number, type | `1.3.6.1.4.1.4526.10.43.1.19.1` columns 2, 5, 6, 9 |
+
+The module table is read from each SFP's ID EEPROM, so it also lists modules
+without diagnostics (copper SFPs). Column 6 (part number) was confirmed on a
+switch; 2, 5 and 9 follow the same NETGEAR MIB table. If vendor, serial or
+type come out wrong, check with
+`snmpwalk -v2c -c COMMUNITY SWITCH 1.3.6.1.4.1.4526.10.43.1.19.1` and fix
+the `OID_SFP_*` lines in `app/services/snmp.py`.
+
+### Optic thresholds per module model
+
+Each vendor + part number is one *model*, kept in the database (Optics page)
+from the first poll that sees it. A model may have its own receive floor;
+without one it uses *Optic receive floor* (Settings). The floor is used for
+`OPTIC_LOW` / `OPTIC_OK`, the meters, the charts' floor line, the Overview
+and Top issues. *Optic recovery margin* stays global.
 
 Optics values are whole numbers: temperature in tenths of a degree, power in
 thousandths of a dBm. The power scale was inferred from one switch's readings;
@@ -331,13 +348,14 @@ are `WARNING`, recoveries `INFO`.
 | `PORT_ERRORS` | A clean port logs new receive / transmit errors |
 | `PORT_ERRORS_CLEAR` | That port has logged none for *Port errors clear after* (15 min) |
 | `OPTIC_LOS` | An optic reports loss of signal (no light) |
-| `OPTIC_LOW` | An optic receives below the *Optic receive floor* (-7 dBm) |
+| `OPTIC_LOW` | An optic receives below its floor: its model's own (Optics page), else the *Optic receive floor* (-7 dBm) |
 | `OPTIC_OK` | Back above the floor + *Optic recovery margin* (0.5 dB), or the optic was removed |
+| `OPTIC_INSERTED` / `OPTIC_REMOVED` | A module appears in / leaves a port; a swap (new serial) logs both. `INFO` |
 
 Every event line names the switch, IP, port and port description, e.g.
 
 ```
-PortPatrol: WARNING portpatrol.audit: OPTIC_LOW switch=sw-core-1 ip=10.201.1.5 port=1/0/49 alias='Uplink to core' rx_dbm=-8.12 floor_dbm=-7.00
+PortPatrol: WARNING portpatrol.audit: OPTIC_LOW switch=sw-core-1 ip=10.201.1.5 port=1/0/49 alias='Uplink to core' optic=AXM761 rx_dbm=-8.12 floor_dbm=-7.00
 ```
 
 Text reported by the switch is cut to one line. On the first poll after an
@@ -345,7 +363,7 @@ upgrade, problems that already exist are logged once.
 
 Other audit lines: `LOGIN`, `LOGIN_FAIL`, `LOGIN_DENIED`, `LOGOUT`,
 `SWITCH_ADD`, `SWITCH_IMPORT`, `SWITCH_PAUSE`, `SWITCH_RESUME`,
-`SWITCH_REMOVE`, `SETTINGS_CHANGE`, `SETTINGS_IMPORTED`, `SYSLOG_TEST`,
+`SWITCH_REMOVE`, `OPTIC_MODEL_CHANGE`, `OPTIC_MODEL_FORGET`, `SETTINGS_CHANGE`, `SETTINGS_IMPORTED`, `SYSLOG_TEST`,
 `DENIED`, `PRUNE`, `DB_UNAVAILABLE`. Passwords, community
 strings, session ids and the database URL are never logged.
 
