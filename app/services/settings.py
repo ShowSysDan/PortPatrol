@@ -85,6 +85,10 @@ SPEC: tuple[Setting, ...] = (
             env="SYSLOG_PROTOCOL"),
     Setting("syslog_facility", "Syslog", "Facility", "choice", "local0", choices=FACILITIES,
             env="SYSLOG_FACILITY"),
+    Setting("syslog_format", "Syslog", "Message format", "choice", "rfc5424",
+            "Header sent to a syslog server, both naming the app PortPatrol. "
+            "rfc5424 = modern (APP-NAME field), rfc3164 = classic BSD (PortPatrol[pid]: tag).",
+            choices=("rfc5424", "rfc3164")),
 
     Setting("forgot_password_url", "Sign-in", "Password page", "url", "",
             "Where people change their password (321Theater). Linked from the sign-in page.",

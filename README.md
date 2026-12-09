@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.3.0**
+Current version: **1.4.0**
 
 ---
 
@@ -215,6 +215,7 @@ a change. Changes are logged as `SETTINGS_CHANGE` (the community string as
 | Keep history for | 30 days | Older samples are deleted hourly |
 | Send to syslog | on | Off = service journal only |
 | Syslog server / port / protocol / facility | this server / 514 / udp / local0 | Where events go |
+| Message format | rfc5424 | Header sent to a syslog server: `rfc5424` (APP-NAME field) or `rfc3164` (`PortPatrol[pid]:` tag). Both name the app PortPatrol |
 | Password page | — | 321Theater's password page, linked from the sign-in page |
 
 ### In `.env` (server only)
@@ -280,9 +281,17 @@ up in the gap as one sample.
 ## Logging and events
 
 Everything goes to the journal; with *Send to syslog* on (Settings) also to
-syslog (`PortPatrol:` tag): this server's own syslog, or the syslog server
-over UDP or TCP (newline-framed; TCP reconnects by itself if the server
-restarts). Point it at the family syslog server (FetchLog) to collect and
+syslog: this server's own syslog, or the syslog server over UDP or TCP
+(newline-framed; TCP reconnects by itself if the server restarts). Every
+line names the app `PortPatrol` in the syslog header, where the receiver
+reads the app name from:
+
+```
+rfc5424 (default)  <132>1 2026-12-09T14:03:07.123Z host PortPatrol 1234 - - WARNING portpatrol.audit: SYSLOG_TEST ...
+rfc3164            <132>Dec  9 14:03:07 host PortPatrol[1234]: WARNING portpatrol.audit: SYSLOG_TEST ...
+this server        <132>PortPatrol[1234]: WARNING portpatrol.audit: SYSLOG_TEST ...
+```
+ Point it at the family syslog server (FetchLog) to collect and
 alert on PortPatrol's events there. *Send a test line to syslog* on the
 Settings page sends a `SYSLOG_TEST` line.
 
