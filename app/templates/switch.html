@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status, optics_table, module with context %}
+{% from "_macros.html" import status, optics_table, module, neighbors with context %}
 {% block title %}{{ s.name or s.ip }} | PortPatrol{% endblock %}
 {% block live %} data-live="{{ url_for('main.changes') }}"{% endblock %}
 {% block content %}
@@ -45,7 +45,7 @@
   <p class="hint">
     {% if show_all %}All {{ port_total }} interfaces.
       <a href="{{ url_for('main.switch_page', switch_id=s.id, hours=hours) }}">Show only ports with errors or optics</a>
-    {% else %}{{ ports|length }} of {{ port_total }} interfaces: those with a module, an optic or any errors on record.
+    {% else %}{{ ports|length }} of {{ port_total }} interfaces: those with a module, an optic, errors on record or link flaps today.
       <a href="{{ url_for('main.switch_page', switch_id=s.id, hours=hours, all=1) }}">Show all</a>
     {% endif %}
   </p>
@@ -53,7 +53,8 @@
   <div class="table-wrap"><table class="data">
     <thead>
       <tr>
-        <th scope="col">Port</th><th scope="col">Link</th><th scope="col">Module</th>
+        <th scope="col">Port</th><th scope="col">Link</th><th scope="col">Module</th><th scope="col">Neighbor (LLDP)</th>
+        <th scope="col" class="n"><abbr title="Link up / down changes in the last 24 hours">Flaps</abbr></th>
         <th scope="col" class="n">15 min</th><th scope="col" class="n">24 h</th>
         <th scope="col" class="n">Lifetime rx</th><th scope="col" class="n">Lifetime tx</th>
       </tr>
@@ -61,9 +62,12 @@
     <tbody>
       {% for p in ports %}
       <tr{% if p.recent %} class="active"{% endif %}>
-        <th scope="row">{{ p.name }}{% if p.alias %}<span class="alias">{{ p.alias }}</span>{% endif %}</th>
+        <th scope="row">{{ p.name }}{% if p.alias %}<span class="alias">{{ p.alias }}</span>{% endif %}
+          {% if p.flap_alarm %}<span class="flag">{{ status('warn', 'Flapping') }}</span>{% endif %}</th>
         <td>{{ 'Up' if p.link_up else 'Down' }}</td>
         <td>{{ module(p) }}</td>
+        <td>{{ neighbors(p.neighbors) }}</td>
+        <td class="n">{% if p.flap_alarm %}<span class="flap">{{ p.flaps_day|num }}</span>{% elif p.flaps_day %}{{ p.flaps_day|num }}{% else %}<span class="zero">0</span>{% endif %}</td>
         <td class="n">{% if p.recent %}{{ p.recent|num }}{% else %}<span class="zero">0</span>{% endif %}</td>
         <td class="n">{% if p.day %}{{ p.day|num }}{% else %}<span class="zero">0</span>{% endif %}</td>
         <td class="n">{{ p.rx_errors|num }}</td>

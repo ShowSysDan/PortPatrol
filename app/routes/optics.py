@@ -1,6 +1,9 @@
 """
 Optics page: every module model (vendor + part number) the poller has found,
 how many are installed and how they are receiving, and where each one is.
+Each module is also followed by its serial number (optic_modules): its
+service life and every port it has been in (optic_placements), on
+/optics/module/<id>. Search by serial on /optics?q=.
 PortPatrol admins (is_app_admin) give a model its own receive floor, which
 the poller's OPTIC_LOW / OPTIC_OK events and every page use instead of the
 global one (Settings), or forget a model that is no longer installed.
@@ -43,20 +46,66 @@ def optics_page():
 
     chosen = request.args.get("model", type=int)
     model = next((m for m in models if m["id"] == chosen), None)
-    installed = []
+    installed, shelved = [], []
     if model:
         installed = dbm.query(
             "SELECT p.id, p.name, p.alias, p.link_up, p.optic_serial, p.optic_type,"
-            "       s.id AS switch_id, coalesce(s.name, s.ip) AS switch"
+            "       s.id AS switch_id, coalesce(s.name, s.ip) AS switch,"
+            "       om.id AS module_id, om.in_service_s, om.first_seen, om.dup_seen_at,"
+            "       (SELECT count(*) FROM optic_placements x WHERE x.module_id = om.id) AS stays"
             "  FROM ports p JOIN switches s ON s.id = p.switch_id"
+            "  LEFT JOIN LATERAL (SELECT * FROM optic_modules WHERE port_id = p.id"
+            "                      ORDER BY id LIMIT 1) om ON TRUE"
             " WHERE p.optic_model_id = %s ORDER BY lower(coalesce(s.name, s.ip)), p.if_index",
             (model["id"],))
         now = {o["port_id"]: o for o in readings.get(model["id"], [])}
         for p in installed:
             p["optic"] = now.get(p["id"])
+        shelved = _modules("m.model_id = %s AND m.port_id IS NULL", (model["id"],))
+    query = (request.args.get("q") or "").strip()[:64]
+    found = _modules("m.serial ILIKE %s", ("%" + _like(query) + "%",)) if query else []
     return render_template("optics.html", models=models, model=model, installed=installed,
+                           shelved=shelved, query=query, found=found,
                            default_floor=cfg["rx_min_dbm"],
                            floor_spec=settings.BY_KEY["rx_min_dbm"])
+
+
+def _like(text):
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+MODULE_LIST_MAX = 200
+
+
+def _modules(where, args):
+    """Modules (by serial) with where they are now, or were last."""
+    return dbm.query(
+        "SELECT m.id, m.vendor, m.part, m.serial, m.type, m.first_seen, m.last_seen,"
+        "       m.in_service_s, m.port_id, m.dup_seen_at,"
+        "       (SELECT count(*) FROM optic_placements x WHERE x.module_id = m.id) AS stays,"
+        "       l.switch_id, l.switch_name, l.port_name, l.removed_at"
+        "  FROM optic_modules m"
+        "  LEFT JOIN LATERAL (SELECT * FROM optic_placements x WHERE x.module_id = m.id"
+        "                      ORDER BY installed_at DESC, id DESC LIMIT 1) l ON TRUE"
+        " WHERE " + where +
+        " ORDER BY m.last_seen DESC LIMIT %d" % MODULE_LIST_MAX, args)
+
+
+@optics_bp.get("/optics/module/<int:module_id>")
+def module_page(module_id):
+    rows = _modules("m.id = %s", (module_id,))
+    if not rows:
+        abort(404)
+    stays = dbm.query(
+        "SELECT x.switch_id, x.switch_name, x.switch_ip, x.port_name, x.port_alias,"
+        "       x.installed_at, x.removed_at, s.id IS NOT NULL AS switch_exists"
+        "  FROM optic_placements x LEFT JOIN switches s ON s.id = x.switch_id"
+        " WHERE x.module_id = %s ORDER BY x.installed_at DESC, x.id DESC", (module_id,))
+    switches = len({(x["switch_id"], x["switch_ip"]) for x in stays})
+    model = dbm.query("SELECT id FROM optic_models WHERE vendor = %s AND part = %s",
+                      (rows[0]["vendor"], rows[0]["part"]))
+    return render_template("module.html", m=rows[0], stays=stays, switches=switches,
+                           model_id=model[0]["id"] if model else None)
 
 
 def _back(model_id=None):

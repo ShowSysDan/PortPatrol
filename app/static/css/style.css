@@ -115,6 +115,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 1.4rem clamp(1rem, 4vw, 2.5re
 .card-meta { display: flex; flex-wrap: wrap; margin: 0; color: var(--ink-2); font-size: 0.85rem; }
 .card-meta span + span { margin-left: 0.6rem; padding-left: 0.6rem; border-left: 1px solid var(--axis); }
 .card-alert { margin: 0; padding: 0.35rem 0.6rem; border-left: 3px solid var(--axis); color: var(--ink-2); font-size: 0.88rem; }
+.card-alert-warn { border-left-color: var(--warn); color: var(--ink); }
 .figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; margin: 0.15rem 0 0; }
 .figures div { min-width: 0; }
 .figures dt { color: var(--ink-2); font-size: 0.78rem; line-height: 1.2; }
@@ -205,6 +206,13 @@ table.data { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
 .alias { font-weight: 400; color: var(--ink-2); margin-left: 0.6rem; white-space: normal; }
 .module { display: block; font-size: 0.9rem; }
 .module-part { font-weight: 600; }
+.neighbor { display: block; font-size: 0.9rem; white-space: nowrap; }
+.neighbor .alias { margin-left: 0.4rem; }
+.to { display: block; font-weight: 400; font-size: 0.85rem; color: var(--ink-2); }
+.to .neighbor { display: inline; font-size: inherit; }
+.optics .to .alias { display: inline; margin-left: 0.3rem; }
+.flap { box-shadow: inset 0 -3px 0 var(--warn); font-weight: 700; }
+abbr[title] { text-decoration: none; border-bottom: 1px dotted var(--axis); cursor: help; }
 .module .alias, .optics .module .alias { display: block; margin-left: 0; font-size: 0.85rem; max-width: 14rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .zero { color: var(--ink-2); }
 .data tr.active th { box-shadow: inset 3px 0 0 var(--warn); padding-left: 0.6rem; }
@@ -292,7 +300,11 @@ select { font: inherit; color: inherit; background: var(--surface); border: 1px 
 .inline-form input.num { min-width: 0; width: 9rem; padding: 0.28rem 0.5rem; }
 .data .bad { color: var(--crit-text); font-weight: 600; }
 .models .alias { display: block; margin-left: 0; font-weight: 400; }
-.models .n + td:not(.n), .models .n + th:not(.n) { padding-left: 1.4rem; }
+.facts { grid-template-columns: repeat(5, minmax(0, 9rem)); margin: 1rem 0 0.4rem; }
+.data tr.current th { box-shadow: inset 3px 0 0 var(--good-text); padding-left: 0.6rem; }
+form.search { margin: 1rem 0 1.2rem; }
+@media (max-width: 600px) { .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.data .n + td:not(.n), .data .n + th:not(.n) { padding-left: 1.4rem; }
 .syslog-test { margin: 1.6rem 0 1rem; display: flex; gap: 0.8rem; align-items: baseline; flex-wrap: wrap; }
 @media (max-width: 600px) {
   .settings-form .field { grid-template-columns: 1fr; }

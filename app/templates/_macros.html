@@ -15,16 +15,31 @@
 <span class="module"><span class="module-part">{{ p.optic_part or p.optic_vendor }}</span>
 {%- set extra = [p.optic_vendor if p.optic_part else none, p.optic_type]|select|join(', ') -%}
 {%- if extra %}<span class="alias">{{ extra }}</span>{% endif -%}
-{%- if p.optic_serial %}<span class="alias">s/n {{ p.optic_serial }}</span>{% endif -%}
+{%- if p.optic_serial %}<span class="alias">s/n {% if p.module_id %}<a href="{{ url_for('optics.module_page', module_id=p.module_id) }}">{{ p.optic_serial }}</a>{% else %}{{ p.optic_serial }}{% endif %}
+  {%- if p.in_service_s %}, in service {{ p.in_service_s|duration }}{% endif %}</span>{% endif -%}
 </span>
 {%- endif -%}
+{% endmacro %}
+
+{# LLDP neighbors of a port. Everything but far_switch / far_port is what the
+   neighbor says about itself: untrusted, autoescaped only. #}
+{% macro neighbors(list) %}
+{%- for n in list -%}
+<span class="neighbor" title="{{ n.sys_desc or '' }}">
+  {%- if n.far_switch -%}
+  <a href="{{ url_for('main.switch_page', switch_id=n.far_switch.id) }}">{{ n.far_switch.name or n.far_switch.ip }}</a>
+  {%- else %}{{ n.sys_name or n.chassis }}{% endif %}
+  <span class="alias">{{ n.far_port.name if n.far_port else (n.port_desc or n.port) }}</span>
+</span>
+{%- endfor -%}
 {% endmacro %}
 
 {% macro optic_row(o) %}
 {% set state, label = optic_state(o) %}
 <tr>
   <th scope="row">{{ o.name }}{% if o.alias %}<span class="alias">{{ o.alias }}</span>{% endif %}
-    {% if state == 'down' %}<span class="flag">{{ status(state, label) }}</span>{% endif %}</th>
+    {% if state == 'down' %}<span class="flag">{{ status(state, label) }}</span>{% endif %}
+    {% if o.neighbors %}<span class="to">to {{ neighbors(o.neighbors) }}</span>{% endif %}</th>
   <td>{{ module(o) }}</td>
   <td class="meter-cell">
     <div class="meter{% if state == 'down' %} meter-low{% endif %}" role="img"
@@ -37,6 +52,7 @@
   <td class="n">{{ o.rx_dbm|dbm }}</td>
   <td class="n">{{ o.tx_dbm|dbm }}</td>
   <td class="n">{% if o.temp_c is not none %}{{ '%.0f'|format(o.temp_c) }}°{% endif %}</td>
+  <td class="n">{% if o.loss is not none %}<span title="Far end transmits {{ o.neighbors|selectattr('far_tx')|map(attribute='far_tx')|first|dbm }} dBm, this end receives {{ o.rx_dbm|dbm }} dBm">{{ '%.1f'|format(o.loss) }}</span>{% endif %}</td>
 </tr>
 {% endmacro %}
 
@@ -51,6 +67,7 @@
       <th scope="col" class="n">Rx dBm</th>
       <th scope="col" class="n">Tx dBm</th>
       <th scope="col" class="n">Temp C</th>
+      <th scope="col" class="n"><abbr title="Link loss: the far end's transmit level minus this end's receive level (both ends polled, found by LLDP)">Loss dB</abbr></th>
     </tr>
   </thead>
   <tbody>{% for o in optics %}{{ optic_row(o) }}{% endfor %}</tbody>

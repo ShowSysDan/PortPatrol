@@ -6,6 +6,41 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.15.0] — 2026-12-10
+
+### Added
+- **Modules followed by serial number.** Each module (vendor + part +
+  serial) has a page: time in service (time a poll saw it installed),
+  first / last seen, and every switch and port it has been in, with dates.
+  Serial numbers link to it from the switch and Optics pages, and the
+  Optics page has a serial search and, per model, the modules seen before
+  but not installed now. A module turning up in another port or switch logs
+  `OPTIC_MOVED` (from / to). Cloned serials (two ports at once) are noted,
+  not counted as moves.
+- **Link flap detection.** Each poll reads `ifLastChange` and `sysUpTime`
+  as well as the link status, so a port that went down and came back between
+  two polls is caught. `LINK_FLAP` / `LINK_FLAP_CLEAR` events, a *Flaps*
+  column (24 h) on the switch page, a *flapping* line on Overview cards and
+  a new Top issues kind. Settings → Alarms: *Link flapping after* (3
+  changes), *Link flap window* (15 min), *Watch link flaps on* (`modules`
+  = ports with an SFP module, the default, or `all`); Top issues → *Link
+  flapping* (warning).
+- **LLDP neighbors.** Each poll reads LLDP-MIB. The switch page shows every
+  port's neighbor (linked when PortPatrol polls it), and on optics whose far
+  end is also polled, the far end and the **link loss** (far transmit minus
+  near receive).
+
+### Changed
+- Schema: new tables `optic_modules`, `optic_placements`, `link_changes`,
+  `lldp_neighbors`; new columns `switches.uptime_ticks`,
+  `switches.lldp_chassis`, `ports.last_change`, `ports.flap_alarm` (added on
+  start).
+- Each poll makes a few more SNMP requests (LLDP, `ifLastChange`).
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.14.0] — 2026-12-09
 
 ### Added

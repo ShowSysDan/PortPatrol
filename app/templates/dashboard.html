@@ -68,6 +68,9 @@
     {% if state == 'down' %}
     <p class="card-alert">{{ s.last_error }}, {% if s.last_ok_at %}last answered {{ s.last_ok_at|ago }}{% else %}has never answered{% endif %}.</p>
     {% endif %}
+    {% if c.flapping and state != 'down' %}
+    <p class="card-alert card-alert-warn">{{ c.flapping }} link{{ '' if c.flapping == 1 else 's' }} flapping</p>
+    {% endif %}
     <dl class="figures">
       <div><dt>Errors, 24 h</dt><dd>{{ c.errors_day|num }}</dd></div>
       <div><dt>Erroring now</dt><dd{% if c.erroring_now %} class="warn"{% endif %}>{{ c.erroring_now }}</dd></div>

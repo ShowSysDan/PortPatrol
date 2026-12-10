@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ m.serial }} | PortPatrol{% endblock %}
+{% block content %}
+<section class="switch switch-detail">
+  <div class="switch-head">
+    <h1>{{ m.part or m.vendor }} <span class="alias">s/n {{ m.serial }}</span></h1>
+  </div>
+  <p class="meta">
+    {% if m.vendor %}<span>{{ m.vendor }}</span>{% endif %}
+    {% if m.type %}<span>{{ m.type }}</span>{% endif %}
+    {% if model_id %}<span><a href="{{ url_for('optics.optics_page', model=model_id) }}">All of this model</a></span>{% endif %}
+  </p>
+  {% if m.dup_seen_at %}
+  <p class="note">This serial number was also reported by another port {{ m.dup_seen_at|ago }}: two modules
+    share it (common with cloned optics), so moves are not followed while both are installed.</p>
+  {% endif %}
+
+  <dl class="figures facts">
+    <div><dt>In service</dt><dd>{{ m.in_service_s|duration }}</dd></div>
+    <div><dt>First seen</dt><dd>{{ m.first_seen|ago }}</dd></div>
+    <div><dt>Last seen</dt><dd>{{ m.last_seen|ago }}</dd></div>
+    <div><dt>Switches so far</dt><dd>{{ switches }}</dd></div>
+    <div><dt>Ports so far</dt><dd>{{ stays|length }}</dd></div>
+  </dl>
+  <p class="hint">In service counts only the time it was seen installed by a poll. First seen is when
+    PortPatrol first saw it, not when it was made: older modules were in service before that.</p>
+
+  <h2>Where it has been</h2>
+  {% if stays %}
+  <div class="table-wrap"><table class="data">
+    <thead><tr><th scope="col">Switch</th><th scope="col">Port</th><th scope="col">From</th><th scope="col">To</th><th scope="col" class="n">For</th></tr></thead>
+    <tbody>
+      {% for x in stays %}
+      <tr{% if not x.removed_at %} class="current"{% endif %}>
+        <td>{% if x.switch_exists %}<a href="{{ url_for('main.switch_page', switch_id=x.switch_id) }}">{{ x.switch_name or x.switch_ip }}</a>{% else %}{{ x.switch_name or x.switch_ip }} <span class="alias">removed from PortPatrol</span>{% endif %}</td>
+        <th scope="row">{{ x.port_name }}{% if x.port_alias %}<span class="alias">{{ x.port_alias }}</span>{% endif %}</th>
+        <td>{{ x.installed_at|stamp }}</td>
+        <td>{% if x.removed_at %}{{ x.removed_at|stamp }}{% else %}<strong>still there</strong>{% endif %}</td>
+        <td class="n">{{ ((x.removed_at or now_utc()) - x.installed_at).total_seconds()|duration }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty">No stays recorded.</p>{% endif %}
+</section>
+{% endblock %}

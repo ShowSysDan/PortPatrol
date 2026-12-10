@@ -75,6 +75,17 @@ SPEC: tuple[Setting, ...] = (
     Setting("error_clear_minutes", "Alarms", "Port errors clear after", "int", 15,
             "PORT_ERRORS_CLEAR is logged after this long without new errors.", 1, 1440,
             env="ERROR_CLEAR_MINUTES", unit="minutes"),
+    Setting("flap_threshold", "Alarms", "Link flapping after", "int", 3,
+            "LINK_FLAP is logged when a port's link goes up or down this many times within "
+            "the window below. A change between two polls counts once, a quick down-and-up "
+            "twice.", 2, 1000, unit="changes"),
+    Setting("flap_window_minutes", "Alarms", "Link flap window", "int", 15,
+            "LINK_FLAP_CLEAR is logged once a whole window passes with no change.", 1, 1440,
+            unit="minutes"),
+    Setting("flap_scope", "Alarms", "Watch link flaps on", "choice", "modules",
+            "modules = ports with an SFP module only (uplinks, fiber). all = every port, "
+            "including desk ports where a PC rebooting looks like flapping.",
+            choices=("modules", "all")),
     Setting("retention_days", "Alarms", "Keep history for", "int", 30,
             "Older samples are deleted every hour.", 1, 3650, env="RETENTION_DAYS", unit="days"),
 
@@ -85,6 +96,8 @@ SPEC: tuple[Setting, ...] = (
             "Receive level under the optic floor (above).", choices=ISSUE_LEVELS),
     Setting("issue_port_errors", "Top issues", "New port errors", "choice", "warning",
             "Errors counted on a port in the last 15 minutes.", choices=ISSUE_LEVELS),
+    Setting("issue_link_flap", "Top issues", "Link flapping", "choice", "warning",
+            "A port flapping by the rules above (Alarms).", choices=ISSUE_LEVELS),
     Setting("issue_switch_down", "Top issues", "Switch not responding", "choice", "off",
             "The switch did not answer SNMP. It always shows in its own section either way.",
             choices=ISSUE_LEVELS),

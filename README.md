@@ -7,7 +7,7 @@ shows them in the browser, organized by each switch's hostname.
 Part of the same family as 321Theater, Leash and FetchLog: one shared
 PostgreSQL database, one shared sign-in.
 
-Current version: **1.14.0**
+Current version: **1.15.0**
 
 ---
 
@@ -16,8 +16,8 @@ Current version: **1.14.0**
 | Page | Summary |
 |---|---|
 | **Overview** | A dashboard, using the full window width (up to 1800 px). Four tiles across the top: switches responding, ports with new errors (with a 24-hour error trend), optics below the floor and dark optics. Then the *Top issues* box (the problems you set to critical or warning in Settings, critical first, up to 10). Then a card per switch, link problems first (optic trouble, then new port errors, then fine, then paused, then switches not answering SNMP, which are shown in grey: switch uptime is watched by other tools): status, errors in 24 h, ports erroring now, optics low / dark, an hourly error trend and its three weakest optics on a meter. Click a switch for its charts and full tables |
-| **Switch page** | Optics now (with each port's module: part number, vendor, type, serial, and its receive floor), optical level history and new-errors-over-time charts for the last hour, 6 hours, 24 hours or 7 days, plus a port table with the module in each port |
-| **Optics** | Every SFP / SFP+ module model found (vendor + part number, e.g. NETGEAR AXM762 10GBase-LR): how many are installed, weakest and median receive level, how many are below the floor or dark. Click a model for where each one is installed. Admins give a model its own receive floor (an LR optic's floor is not an SR's), or forget a model no longer installed |
+| **Switch page** | Optics now (with each port's module: part number, vendor, type, serial, time in service and its receive floor; the LLDP neighbor and, when both ends are polled, the link loss), optical level history and new-errors-over-time charts for the last hour, 6 hours, 24 hours or 7 days, plus a port table with each port's module, LLDP neighbor (linked when PortPatrol polls it) and link flaps in 24 hours |
+| **Optics** | Every SFP / SFP+ module model found (vendor + part number, e.g. NETGEAR AXM762 10GBase-LR): how many are installed, weakest and median receive level, how many are below the floor or dark. Click a model for where each one is installed. Admins give a model its own receive floor (an LR optic's floor is not an SR's), or forget a model no longer installed. Search modules by serial number; each module has its own page: time in service and every switch and port it has been in |
 | **Switches** | The polled switches, sortable by name, address or status (click the column heading). Admins add (one at a time or many from a CSV file), pause or remove them |
 | **Settings** | Admins only: SNMP community and timing, alarm thresholds, history retention, syslog server |
 
@@ -47,7 +47,7 @@ PortPatrol/
 │   ├── routes/
 │   │   ├── auth.py              # /login, /logout, sign-in + CSRF hooks, admin_required
 │   │   ├── main.py              # Pages, /api/changes, /api/switch/<id>/history, switch list changes + CSV import
-│   │   ├── optics.py            # /optics: module models, per-model receive floor (admins)
+│   │   ├── optics.py            # /optics: module models, per-model receive floor (admins), modules by serial
 │   │   └── settings.py          # /settings (admins): app settings, syslog test line
 │   ├── services/
 │   │   ├── session_service.py   # Shared DB-backed sessions (shared.app_sessions)
@@ -233,10 +233,13 @@ a change. Changes are logged as `SETTINGS_CHANGE` (the community string as
 | Optic receive floor | -7 dBm | Optics below this are marked and logged (`OPTIC_LOW`) |
 | Optic recovery margin | 0.5 dB | How far above the floor before `OPTIC_OK` |
 | Port errors clear after | 15 min | Quiet time before `PORT_ERRORS_CLEAR` |
+| Link flapping after / Link flap window | 3 changes / 15 min | `LINK_FLAP` when a port's link goes up or down this many times within the window, `LINK_FLAP_CLEAR` after a whole window with none |
+| Watch link flaps on | modules | `modules`: ports with an SFP module only (uplinks, fiber). `all`: every port, desk ports included (a PC rebooting looks like a flap) |
 | Keep history for | 30 days | Older samples are deleted hourly |
 | Top issues: optic with no light | critical | Each kind of problem is *critical* (red, listed first), *warning* (amber, after) or *off* (not in the Overview's Top issues box). Set no light to off if you unplug fibers often |
 | Top issues: optic below the floor | critical | |
 | Top issues: new port errors | warning | |
+| Top issues: link flapping | warning | |
 | Top issues: switch not responding | off | It still shows in the switch's own section |
 | Send to syslog | on | Off = service journal only |
 | Syslog server / port / protocol / facility | this server / 514 / udp / local0 | Where events go |
@@ -284,17 +287,51 @@ lines can be deleted. `SEED_SWITCHES` is gone; use the CSV import.
 |---|---|
 | Hostname (`sysName`) | `1.3.6.1.2.1.1.5.0` |
 | Model and firmware (`sysDescr`) | `1.3.6.1.2.1.1.1.0` |
-| Port name / description / link | `ifName`, `ifAlias`, `ifOperStatus` |
+| Switch uptime | `sysUpTime` `1.3.6.1.2.1.1.3.0` |
+| Port name / description / link / last link change | `ifName`, `ifAlias`, `ifOperStatus`, `ifLastChange` |
 | Receive / transmit errors | `ifInErrors`, `ifOutErrors` |
 | Optics temperature, tx, rx, loss of signal | `1.3.6.1.4.1.4526.10.43.1.18.1` columns 2, 5, 6, 8 |
 | Module vendor, serial, part number, type | `1.3.6.1.4.1.4526.10.43.1.19.1` columns 2, 5, 6, 9 |
 
-The module table is read from each SFP's ID EEPROM, so it also lists modules
-without diagnostics (copper SFPs). Column 6 (part number) was confirmed on a
-switch; 2, 5 and 9 follow the same NETGEAR MIB table. If vendor, serial or
-type come out wrong, check with
-`snmpwalk -v2c -c COMMUNITY SWITCH 1.3.6.1.4.1.4526.10.43.1.19.1` and fix
-the `OID_SFP_*` lines in `app/services/snmp.py`.
+| LLDP: own chassis id, neighbors | LLDP-MIB `1.0.8802.1.1.2.1.3.1-2.0`, `lldpLocPortTable` `.3.7.1` columns 3-4, `lldpRemTable` `.4.1.1` columns 4-10 |
+
+The module table (`boxServicesFiberPortsOpticsInfoTable` in
+NETGEAR-BOXSERVICES-PRIVATE-MIB) is read from each SFP's ID EEPROM, so it
+also lists modules without diagnostics (copper SFPs).
+
+LLDP has to be on for the switch (it is by default). A switch without
+LLDP-MIB simply shows no neighbors. LLDP numbers ports its own way: each is
+matched to an interface by its LLDP port id or description (the interface
+name), else the number is taken as the ifIndex.
+
+### Modules by serial number
+
+Each module is known by vendor + part number + serial number. PortPatrol
+records every stay in a port (switch, port, from, to) and adds up the time a
+poll saw it installed (*in service*: shelf time does not count, and time
+before PortPatrol first saw it is unknown). When a module turns up in another
+port than its last one, `OPTIC_MOVED` is logged with both places. Two ports
+reporting the same serial at once (cloned optics) are noted on the module's
+page and not treated as moves. Module history is kept for good: it is not
+pruned with the samples.
+
+### Link flaps
+
+Each poll compares a port's link status and `ifLastChange` with the last
+poll: a different status is one change, the same status with a newer
+`ifLastChange` is two (it went down and came back in between). A poll can't
+see more than that, so very fast flapping is under-counted, never
+over-counted. Polls after a switch restart (uptime went backwards, also every
+497 days when it wraps) count nothing. Changes are kept with the other
+history (*Keep history for*).
+
+### Link loss
+
+When a port's LLDP neighbor is a switch PortPatrol polls (matched by its LLDP
+chassis id, else by name) and the far port is found (by the name it
+advertises, else by the far switch's own LLDP table pointing back), the
+optics table shows the far end and the loss: far end transmit minus this end
+receive, from the latest poll of each.
 
 ### Optic thresholds per module model
 
@@ -351,6 +388,9 @@ are `WARNING`, recoveries `INFO`.
 | `OPTIC_LOW` | An optic receives below its floor: its model's own (Optics page), else the *Optic receive floor* (-7 dBm) |
 | `OPTIC_OK` | Back above the floor + *Optic recovery margin* (0.5 dB), or the optic was removed |
 | `OPTIC_INSERTED` / `OPTIC_REMOVED` | A module appears in / leaves a port; a swap (new serial) logs both. `INFO` |
+| `OPTIC_MOVED` | A module (by serial) turns up in another port or switch than where it was last seen: `from_switch` / `from_port` and `to_switch` / `to_port`. `INFO` |
+| `LINK_FLAP` | A port's link changed *Link flapping after* (3) times within the *Link flap window* (15 min) |
+| `LINK_FLAP_CLEAR` | A whole window without a change (or the port is no longer watched) |
 
 Every event line names the switch, IP, port and port description, e.g.
 
