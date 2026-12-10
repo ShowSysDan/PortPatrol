@@ -212,7 +212,7 @@ def _lldp_id(subtype, raw: bytes, kind: str) -> str:
 
 def _int(value):
     text = str(value).strip()
-    return int(text) if text.isdigit() else None
+    return int(text) if text.isascii() and text.isdigit() else None
 
 
 async def _lldp(engine, target, community, ports):

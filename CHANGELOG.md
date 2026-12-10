@@ -6,6 +6,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.15.1] — 2026-12-10
+
+### Fixed
+- Switch page error (500) when the far end of a link transmits exactly
+  0.0 dBm.
+- A module moved to a switch that is stored before its old one in the same
+  poll is followed at once (`OPTIC_MOVED`), not first taken for a cloned
+  serial. The cloned-serial note clears once the clone is gone.
+- Removing a switch (or pruning a port) ends its modules' stays at their
+  last poll, instead of leaving them "still there" for ever.
+- A flap alarm left on a paused or not-responding switch no longer shows in
+  Top issues or on its Overview card.
+- LLDP neighbors and link loss only use neighbors seen in the last few
+  polls, not rows a failed LLDP read left behind.
+- A switch sending odd digits in an LLDP or uptime value no longer fails
+  the whole poll.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.15.0] — 2026-12-10
 
 ### Added

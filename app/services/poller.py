@@ -275,20 +275,25 @@ def _track_modules(cur, switch, label, result, modules, port_ids, model_ids, now
         if row["port_id"] == here:
             gap = now - row["last_seen"]
             cur.execute("UPDATE optic_modules SET last_seen = %s,"
-                        " in_service_s = in_service_s + %s WHERE id = %s",
+                        " in_service_s = in_service_s + %s,"
+                        " dup_seen_at = CASE WHEN dup_seen_at < %s THEN NULL ELSE dup_seen_at END"
+                        " WHERE id = %s",
                         (now, int(gap.total_seconds()) if timedelta(0) < gap <= fresh else 0,
-                         row["id"]))
+                         now - fresh, row["id"]))
             continue
         if row["port_id"] is not None:
             # Recorded in another port. If that port still reports this very
-            # module (and was polled lately) two modules share one serial:
+            # module two modules share one serial:
             # note it and follow neither. Otherwise it moved.
             cur.execute("SELECT optic_vendor, optic_part, optic_serial, counters_at"
                         "  FROM ports WHERE id = %s", (row["port_id"],))
             other = cur.fetchone()
+            # Only a port already stored in this same cycle (counters_at is this
+            # cycle's time) counts: a switch not stored yet this cycle still
+            # shows last cycle's module, which may just have been moved here.
             if (other and (other["optic_vendor"] or "", other["optic_part"] or "",
                            other["optic_serial"] or "") == (mod["vendor"], mod["part"], mod["serial"])
-                    and other["counters_at"] is not None and now - other["counters_at"] <= fresh):
+                    and other["counters_at"] == now):
                 cur.execute("UPDATE optic_modules SET dup_seen_at = %s WHERE id = %s",
                             (now, row["id"]))
                 continue
@@ -486,6 +491,16 @@ async def poll_once(engine, cfg):
     return len(switches)
 
 
+def close_orphan_stays(cur) -> int:
+    """End the open stays of modules no longer in any port: their port (or
+    switch) was deleted under them, so no poll will ever see them leave.
+    They end when the module was last seen."""
+    cur.execute("UPDATE optic_placements x SET removed_at = m.last_seen"
+                "  FROM optic_modules m"
+                " WHERE m.id = x.module_id AND x.removed_at IS NULL AND m.port_id IS NULL")
+    return cur.rowcount
+
+
 def prune(days: int) -> None:
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     with dbm.get_db() as cur:
@@ -498,6 +513,7 @@ def prune(days: int) -> None:
         # counters_at is stamped on every poll that sees the port.
         cur.execute("DELETE FROM ports WHERE counters_at < %s", (cutoff,))
         p = cur.rowcount
+        close_orphan_stays(cur)
     if e or o or p:
         logger.info("PRUNE error_samples=%d optic_samples=%d ports=%d older_than_days=%d",
                     e, o, p, days)

@@ -135,9 +135,11 @@ def lldp_links(switch, ports):
     sysName. The far port by name (the neighbor's port id or description),
     else by the far switch's own LLDP table pointing back at this port."""
     names = {p["id"]: p["name"] for p in ports}
+    fresh = settings.get("poll_interval") * 5    # rows a failed LLDP read left behind don't count
     rows = dbm.query(
         "SELECT port_id, chassis, port, port_desc, sys_name, sys_desc FROM lldp_neighbors"
-        " WHERE port_id = ANY(%s) ORDER BY port_id, sys_name, port", (list(names),))
+        " WHERE port_id = ANY(%s) AND last_seen > now() - make_interval(secs => %s)"
+        " ORDER BY port_id, sys_name, port", (list(names), fresh))
     if not rows:
         return {}
     switches = dbm.query("SELECT id, ip, name, lldp_chassis FROM switches")
@@ -161,8 +163,9 @@ def lldp_links(switch, ports):
         back = dbm.query(
             "SELECT n.port_id, n.port, n.port_desc, p.switch_id, p.name"
             "  FROM lldp_neighbors n JOIN ports p ON p.id = n.port_id"
-            " WHERE p.switch_id = ANY(%s) AND lower(n.chassis) = lower(%s)",
-            (far_ids, switch.get("lldp_chassis") or ""))
+            " WHERE p.switch_id = ANY(%s) AND lower(n.chassis) = lower(%s)"
+            "   AND n.last_seen > now() - make_interval(secs => %s)",
+            (far_ids, switch.get("lldp_chassis") or "", fresh))
         for row in rows:
             far = row["far_switch"]
             if not far:
@@ -274,15 +277,17 @@ def watched_issues():
 
 def flapping_ports(switch_id=None):
     """Ports the poller has marked flapping (LINK_FLAP sent, not cleared),
-    with their link changes in the flap window and in 24 hours."""
+    with their link changes in the flap window and in 24 hours. Only on
+    switches polled successfully: a paused or silent switch can't clear it."""
     return dbm.query(
         "SELECT p.id, p.switch_id, p.name, p.alias,"
         "       coalesce(sum(c.transitions) FILTER (WHERE c.ts > now() - make_interval(mins => %s)),"
         "                0) AS window,"
         "       coalesce(sum(c.transitions), 0) AS day"
-        "  FROM ports p LEFT JOIN link_changes c"
-        "    ON c.port_id = p.id AND c.ts > now() - interval '24 hours'"
+        "  FROM ports p JOIN switches s ON s.id = p.switch_id"
+        "  LEFT JOIN link_changes c ON c.port_id = p.id AND c.ts > now() - interval '24 hours'"
         " WHERE p.flap_alarm AND (%s::int IS NULL OR p.switch_id = %s)"
+        "   AND s.enabled AND s.last_poll_at IS NOT NULL AND s.last_error IS NULL"
         " GROUP BY p.id ORDER BY 5 DESC, p.if_index",
         (settings.get("flap_window_minutes"), switch_id, switch_id))
 
@@ -416,8 +421,9 @@ def switch_page(switch_id):
         o["in_service_s"] = port.get("in_service_s")
         o["neighbors"] = port.get("neighbors", [])
         far = [n for n in o["neighbors"] if n["far_tx"] is not None]
-        o["loss"] = (far[0]["far_tx"] - o["rx_dbm"]
-                     if len(far) == 1 and o["rx_dbm"] is not None and not o["los"] else None)
+        o["far_tx"] = far[0]["far_tx"] if len(far) == 1 else None
+        o["loss"] = (o["far_tx"] - o["rx_dbm"]
+                     if o["far_tx"] is not None and o["rx_dbm"] is not None and not o["los"] else None)
     optic_ports = {o["port_id"] for o in optics}
     shown = ports if show_all else [
         p for p in ports
@@ -700,9 +706,11 @@ def switch_toggle(switch_id):
 @main_bp.post("/switches/<int:switch_id>/remove")
 @admin_required
 def switch_remove(switch_id):
+    from app.services.poller import close_orphan_stays
     with dbm.get_db() as cur:
         cur.execute("DELETE FROM switches WHERE id = %s RETURNING ip, name", (switch_id,))
         row = cur.fetchone()
+        close_orphan_stays(cur)          # its modules' stays end at their last poll
     if row is None:
         abort(404)
     audit.info("SWITCH_REMOVE id=%d ip=%s name=%r actor=%s", switch_id, row["ip"],

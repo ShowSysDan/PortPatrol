@@ -83,7 +83,8 @@ def _modules(where, args):
         "SELECT m.id, m.vendor, m.part, m.serial, m.type, m.first_seen, m.last_seen,"
         "       m.in_service_s, m.port_id, m.dup_seen_at,"
         "       (SELECT count(*) FROM optic_placements x WHERE x.module_id = m.id) AS stays,"
-        "       l.switch_id, l.switch_name, l.port_name, l.removed_at"
+        "       l.switch_id, l.switch_name, l.port_name,"
+        "       coalesce(l.removed_at, CASE WHEN m.port_id IS NULL THEN m.last_seen END) AS removed_at"
         "  FROM optic_modules m"
         "  LEFT JOIN LATERAL (SELECT * FROM optic_placements x WHERE x.module_id = m.id"
         "                      ORDER BY installed_at DESC, id DESC LIMIT 1) l ON TRUE"
@@ -101,6 +102,9 @@ def module_page(module_id):
         "       x.installed_at, x.removed_at, s.id IS NOT NULL AS switch_exists"
         "  FROM optic_placements x LEFT JOIN switches s ON s.id = x.switch_id"
         " WHERE x.module_id = %s ORDER BY x.installed_at DESC, x.id DESC", (module_id,))
+    for x in stays:
+        if x["removed_at"] is None and rows[0]["port_id"] is None:
+            x["removed_at"] = rows[0]["last_seen"]   # its port was deleted: gone since then
     switches = len({(x["switch_id"], x["switch_ip"]) for x in stays})
     model = dbm.query("SELECT id FROM optic_models WHERE vendor = %s AND part = %s",
                       (rows[0]["vendor"], rows[0]["part"]))

@@ -52,7 +52,7 @@
   <td class="n">{{ o.rx_dbm|dbm }}</td>
   <td class="n">{{ o.tx_dbm|dbm }}</td>
   <td class="n">{% if o.temp_c is not none %}{{ '%.0f'|format(o.temp_c) }}°{% endif %}</td>
-  <td class="n">{% if o.loss is not none %}<span title="Far end transmits {{ o.neighbors|selectattr('far_tx')|map(attribute='far_tx')|first|dbm }} dBm, this end receives {{ o.rx_dbm|dbm }} dBm">{{ '%.1f'|format(o.loss) }}</span>{% endif %}</td>
+  <td class="n">{% if o.loss is not none %}<span title="Far end transmits {{ o.far_tx|dbm }} dBm, this end receives {{ o.rx_dbm|dbm }} dBm">{{ '%.1f'|format(o.loss) }}</span>{% endif %}</td>
 </tr>
 {% endmacro %}
 
