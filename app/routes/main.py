@@ -50,9 +50,10 @@ def switch_state(s):
 
 
 def optic_state(o):
+    """o needs los, rx_dbm and floor (its model's receive floor, see latest_optics)."""
     if o["los"]:
         return "down", "No light"
-    if o["rx_dbm"] is not None and o["rx_dbm"] < settings.get("rx_min_dbm"):
+    if o["rx_dbm"] is not None and o["rx_dbm"] < o["floor"]:
         return "down", "Below floor"
     return "ok", ""
 
@@ -60,6 +61,32 @@ def optic_state(o):
 @main_bp.app_template_filter("meter")
 def meter_filter(value):
     return _meter(value)
+
+
+@main_bp.app_template_filter("stamp")
+def stamp_filter(moment):
+    """A date and time in the server's time zone, to the minute."""
+    return "" if moment is None else moment.astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+@main_bp.app_template_global("now_utc")
+def now_utc():
+    return datetime.now(timezone.utc)
+
+
+@main_bp.app_template_filter("duration")
+def duration_filter(seconds):
+    """A rough length of time: 40 min, 5 h, 12 d, 7 mo, 2.3 y."""
+    seconds = int(seconds or 0)
+    if seconds < 3600:
+        return "%d min" % (seconds // 60)
+    if seconds < 2 * 86400:
+        return "%d h" % (seconds // 3600)
+    if seconds < 60 * 86400:
+        return "%d d" % (seconds // 86400)
+    if seconds < 365 * 86400:
+        return "%d mo" % (seconds // (30 * 86400))
+    return "%.1f y" % (seconds / (365.25 * 86400))
 
 
 @main_bp.app_context_processor
@@ -75,15 +102,95 @@ def _shared():
 # ---- queries ----------------------------------------------------------------------
 
 def latest_optics(switch_id=None):
-    """Most recent reading for every optic seen in the last few polls."""
+    """Most recent reading for every optic seen in the last few polls, with
+    its module and floor: the model's own receive floor (Optics page), else
+    the global one. model_floor says whether the model has its own."""
+    cfg = settings.load()
     return dbm.query(
         "SELECT DISTINCT ON (o.port_id) o.port_id, o.ts, o.rx_dbm, o.tx_dbm, o.temp_c, o.los,"
-        "       p.switch_id, p.name, p.alias, p.optic_part, p.if_index"
+        "       p.switch_id, p.name, p.alias, p.optic_part, p.optic_vendor, p.optic_type,"
+        "       p.optic_serial, p.optic_model_id, p.if_index,"
+        "       m.rx_min_dbm IS NOT NULL AS model_floor,"
+        "       coalesce(m.rx_min_dbm, %s) AS floor"
         "  FROM optic_samples o JOIN ports p ON p.id = o.port_id"
+        "  LEFT JOIN optic_models m ON m.id = p.optic_model_id"
         " WHERE o.ts > now() - make_interval(secs => %s)"
         "   AND (%s::int IS NULL OR p.switch_id = %s)"
         " ORDER BY o.port_id, o.ts DESC",
-        (settings.get("poll_interval") * 5, switch_id, switch_id))
+        (cfg["rx_min_dbm"], cfg["poll_interval"] * 5, switch_id, switch_id))
+
+
+def _short(name):
+    return (name or "").strip().lower().split(".")[0]
+
+
+def lldp_links(switch, ports):
+    """LLDP neighbors of these ports: {port_id: [neighbor, ...]}. Each
+    neighbor is what it advertised (chassis, port, port_desc, sys_name,
+    sys_desc: untrusted text) plus, when it is a switch PortPatrol polls,
+    far_switch {id, name} and far_port {id, name}, and far_tx (the far
+    optic's transmit level, for the link loss).
+
+    The far switch is matched by its own LLDP chassis id, else by an unique
+    sysName. The far port by name (the neighbor's port id or description),
+    else by the far switch's own LLDP table pointing back at this port."""
+    names = {p["id"]: p["name"] for p in ports}
+    fresh = settings.get("poll_interval") * 5    # rows a failed LLDP read left behind don't count
+    rows = dbm.query(
+        "SELECT port_id, chassis, port, port_desc, sys_name, sys_desc FROM lldp_neighbors"
+        " WHERE port_id = ANY(%s) AND last_seen > now() - make_interval(secs => %s)"
+        " ORDER BY port_id, sys_name, port", (list(names), fresh))
+    if not rows:
+        return {}
+    switches = dbm.query("SELECT id, ip, name, lldp_chassis FROM switches")
+    by_chassis, by_name = {}, {}
+    for sw in switches:
+        if sw["lldp_chassis"]:
+            by_chassis.setdefault(sw["lldp_chassis"].lower(), []).append(sw)
+        if sw["name"]:
+            by_name.setdefault(_short(sw["name"]), []).append(sw)
+    for row in rows:
+        found = by_chassis.get(row["chassis"].lower()) or by_name.get(_short(row["sys_name"])) or []
+        row["far_switch"] = found[0] if len(found) == 1 and found[0]["id"] != switch["id"] else None
+        row["far_port"] = None
+        row["far_tx"] = None
+    far_ids = sorted({r["far_switch"]["id"] for r in rows if r["far_switch"]})
+    if far_ids:
+        far_ports = {}
+        for fp in dbm.query("SELECT id, switch_id, name FROM ports WHERE switch_id = ANY(%s)",
+                            (far_ids,)):
+            far_ports.setdefault((fp["switch_id"], fp["name"]), []).append(fp)
+        back = dbm.query(
+            "SELECT n.port_id, n.port, n.port_desc, p.switch_id, p.name"
+            "  FROM lldp_neighbors n JOIN ports p ON p.id = n.port_id"
+            " WHERE p.switch_id = ANY(%s) AND lower(n.chassis) = lower(%s)"
+            "   AND n.last_seen > now() - make_interval(secs => %s)",
+            (far_ids, switch.get("lldp_chassis") or "", fresh))
+        for row in rows:
+            far = row["far_switch"]
+            if not far:
+                continue
+            for text in (row["port"], row["port_desc"]):
+                match = far_ports.get((far["id"], text)) or []
+                if len(match) == 1:
+                    row["far_port"] = match[0]
+                    break
+            if row["far_port"] is None:
+                mine = names[row["port_id"]]
+                match = [b for b in back if b["switch_id"] == far["id"]
+                         and mine in (b["port"], b["port_desc"])]
+                if len(match) == 1:
+                    row["far_port"] = {"id": match[0]["port_id"], "name": match[0]["name"]}
+        wanted = {r["far_port"]["id"] for r in rows if r["far_port"]}
+        if wanted:
+            tx = {o["port_id"]: o["tx_dbm"] for o in latest_optics() if o["port_id"] in wanted}
+            for row in rows:
+                if row["far_port"]:
+                    row["far_tx"] = tx.get(row["far_port"]["id"])
+    out = {}
+    for row in rows:
+        out.setdefault(row["port_id"], []).append(row)
+    return out
 
 
 ERROR_SUMS = (
@@ -101,15 +208,17 @@ TOP_ISSUES = 10                         # shown in the Overview's top-issues box
 # The kinds of problem Top issues can list, in the order they are listed
 # within one level: (setting, name shown when the box is empty).
 ISSUE_KINDS = (("issue_no_light", "dark optics"), ("issue_low_optic", "optics under the floor"),
-               ("issue_port_errors", "new port errors"), ("issue_switch_down", "switches not responding"))
+               ("issue_port_errors", "new port errors"), ("issue_link_flap", "flapping links"),
+               ("issue_switch_down", "switches not responding"))
 _KIND_ORDER = {key: n for n, (key, _name) in enumerate(ISSUE_KINDS)}
 
 
-def top_issues(switches, optics, error_ports):
+def top_issues(switches, optics, error_ports, flapping=()):
     """The problems an admin marked critical or warning on the Settings page
     (Top issues group): critical first, then warning. Within a level: dark
     optics, optics below the floor (furthest below first), ports with new
-    errors in the last 15 minutes (most first), switches not responding.
+    errors in the last 15 minutes (most first), flapping links (most changes
+    first), switches not responding.
     Kinds set to off are left out. Same rules as the rest of the Overview,
     so the box and the switch sections agree."""
     cfg = settings.load()
@@ -125,21 +234,32 @@ def top_issues(switches, optics, error_ports):
                        "alias": alias, "what": what, "detail": detail,
                        "down": kind == "issue_switch_down", "since": down_since})
 
-    floor = cfg["rx_min_dbm"]
     for o in optics:
         if o["switch_id"] not in names or optic_state(o)[0] != "down":
             continue
         if o["los"]:
-            add("issue_no_light", 0, o["switch_id"], "No light", None, o["name"], o["alias"])
+            add("issue_no_light", 0, o["switch_id"], "No light",
+                "Module %s" % o["optic_part"] if o["optic_part"] else None,
+                o["name"], o["alias"])
         else:
+            floor = o["floor"]
             add("issue_low_optic", o["rx_dbm"] - floor, o["switch_id"], "Optic below floor",
-                "%.2f dBm, %.1f dB under the %g dBm floor" % (o["rx_dbm"], floor - o["rx_dbm"], floor),
+                "%.2f dBm, %.1f dB under the %g dBm floor%s" % (
+                    o["rx_dbm"], floor - o["rx_dbm"], floor,
+                    " for %s" % o["optic_part"] if o["model_floor"] and o["optic_part"] else ""),
                 o["name"], o["alias"])
     for p in error_ports:
         if p["switch_id"] not in names or not p["recent"]:
             continue
         add("issue_port_errors", -p["recent"], p["switch_id"], "New port errors",
             "{:,} in the last 15 minutes, {:,} in 24 hours".format(int(p["recent"]), int(p["day"])),
+            p["name"], p["alias"])
+    for p in flapping:
+        if p["switch_id"] not in names:
+            continue
+        add("issue_link_flap", -p["window"], p["switch_id"], "Link flapping",
+            "{:,} up / down changes in the last {} minutes, {:,} in 24 hours".format(
+                int(p["window"]), cfg["flap_window_minutes"], int(p["day"])),
             p["name"], p["alias"])
     for s in switches:
         if switch_state(s)[0] == "down":
@@ -153,6 +273,23 @@ def watched_issues():
     """Names of the kinds Top issues is watching, for its all-clear line."""
     cfg = settings.load()
     return [name for key, name in ISSUE_KINDS if cfg[key] != "off"]
+
+
+def flapping_ports(switch_id=None):
+    """Ports the poller has marked flapping (LINK_FLAP sent, not cleared),
+    with their link changes in the flap window and in 24 hours. Only on
+    switches polled successfully: a paused or silent switch can't clear it."""
+    return dbm.query(
+        "SELECT p.id, p.switch_id, p.name, p.alias,"
+        "       coalesce(sum(c.transitions) FILTER (WHERE c.ts > now() - make_interval(mins => %s)),"
+        "                0) AS window,"
+        "       coalesce(sum(c.transitions), 0) AS day"
+        "  FROM ports p JOIN switches s ON s.id = p.switch_id"
+        "  LEFT JOIN link_changes c ON c.port_id = p.id AND c.ts > now() - interval '24 hours'"
+        " WHERE p.flap_alarm AND (%s::int IS NULL OR p.switch_id = %s)"
+        "   AND s.enabled AND s.last_poll_at IS NOT NULL AND s.last_error IS NULL"
+        " GROUP BY p.id ORDER BY 5 DESC, p.if_index",
+        (settings.get("flap_window_minutes"), switch_id, switch_id))
 
 
 HOURS_TREND = 24                      # hourly bars in the Overview sparklines
@@ -178,6 +315,7 @@ def dashboard():
         "  FROM ports p JOIN (" + ERROR_SUMS + ") r ON r.port_id = p.id"
         " ORDER BY r.recent DESC, r.day DESC, p.if_index")
     optics = sorted(latest_optics(), key=lambda o: o["if_index"])
+    flapping = flapping_ports()
     hourly = dbm.query(
         "SELECT p.switch_id, floor(extract(epoch FROM now() - e.ts) / 3600)::int AS ago,"
         "       sum(e.rx_delta + e.tx_delta) AS n"
@@ -186,8 +324,11 @@ def dashboard():
         " GROUP BY 1, 2", (HOURS_TREND,))
 
     fleet = [0] * HOURS_TREND
-    by_switch = {s["id"]: {"errors": [], "optics": [], "hours": [0] * HOURS_TREND}
+    by_switch = {s["id"]: {"errors": [], "optics": [], "hours": [0] * HOURS_TREND, "flapping": 0}
                  for s in switches}
+    for row in flapping:
+        if row["switch_id"] in by_switch:
+            by_switch[row["switch_id"]]["flapping"] += 1
     for row in hourly:
         slot = HOURS_TREND - 1 - min(max(row["ago"], 0), HOURS_TREND - 1)
         fleet[slot] += int(row["n"])
@@ -214,16 +355,16 @@ def dashboard():
         # Link problems first: optic trouble, new port errors, then the fine
         # ones, then paused, and switches not answering SNMP last (switch
         # uptime is watched by other tools, this page is about links).
-        rank = (4 if state == "down" else 0 if bad_optics else 1 if recent else
+        rank = (4 if state == "down" else 0 if bad_optics else 1 if recent or d["flapping"] else
                 3 if state == "idle" else 2)
         tone = ("idle" if state != "ok" else "down" if bad_optics else
-                "warn" if recent else "ok")
+                "warn" if recent or d["flapping"] else "ok")
         cards.append({"s": s, "rank": rank, "tone": tone, "spark": _spark(d["hours"]),
                       "optic_count": len(d["optics"]), "low_optics": len(bad_optics) - dark,
                       "dark_optics": dark, "erroring_now": recent,
                       "erroring_day": len(d["errors"]),
                       "errors_day": sum(int(p["day"]) for p in d["errors"]),
-                      "weakest": weakest})
+                      "weakest": weakest, "flapping": d["flapping"]})
     cards.sort(key=lambda c: (c["rank"], (c["s"]["name"] or c["s"]["ip"]).lower()))
 
     bad = [o for o in optics if optic_state(o)[0] == "down"]
@@ -237,8 +378,10 @@ def dashboard():
         "optics": len(optics),
         "low_optics": sum(1 for o in bad if not o["los"]),
         "dark_optics": sum(1 for o in bad if o["los"]),
+        "floors": sorted({o["floor"] for o in optics}),
+        "flapping": len(flapping),
     }
-    issues = top_issues(switches, optics, error_ports)
+    issues = top_issues(switches, optics, error_ports, flapping)
     return render_template("dashboard.html", switches=switches, cards=cards,
                            summary=summary, fleet=_spark(fleet),
                            issues=issues[:TOP_ISSUES], watched=watched_issues(),
@@ -248,7 +391,7 @@ def dashboard():
 @main_bp.get("/switch/<int:switch_id>")
 def switch_page(switch_id):
     rows = dbm.query("SELECT id, ip, name, description, enabled, last_poll_at, last_ok_at,"
-                     " last_error FROM switches WHERE id = %s", (switch_id,))
+                     " last_error, lldp_chassis FROM switches WHERE id = %s", (switch_id,))
     if not rows:
         abort(404)
     hours = request.args.get("hours", 24, type=int)
@@ -256,16 +399,39 @@ def switch_page(switch_id):
         hours = 24
     show_all = request.args.get("all") == "1"
     ports = dbm.query(
-        "SELECT p.*, coalesce(r.recent, 0) AS recent, coalesce(r.day, 0) AS day"
+        "SELECT p.*, coalesce(r.recent, 0) AS recent, coalesce(r.day, 0) AS day,"
+        "       coalesce(f.day, 0) AS flaps_day,"
+        "       om.id AS module_id, om.in_service_s, om.first_seen AS module_first_seen,"
+        "       om.dup_seen_at"
         "  FROM ports p LEFT JOIN (" + ERROR_SUMS + ") r ON r.port_id = p.id"
+        "  LEFT JOIN (SELECT port_id, sum(transitions) AS day FROM link_changes"
+        "              WHERE ts > now() - interval '24 hours' GROUP BY port_id) f"
+        "    ON f.port_id = p.id"
+        "  LEFT JOIN LATERAL (SELECT id, in_service_s, first_seen, dup_seen_at FROM optic_modules"
+        "                      WHERE port_id = p.id ORDER BY id LIMIT 1) om ON TRUE"
         " WHERE p.switch_id = %s ORDER BY p.if_index", (switch_id,))
+    links = lldp_links(rows[0], ports)
+    for p in ports:
+        p["neighbors"] = links.get(p["id"], [])
+    by_port = {p["id"]: p for p in ports}
     optics = sorted(latest_optics(switch_id), key=lambda o: o["if_index"])
+    for o in optics:
+        port = by_port.get(o["port_id"], {})
+        o["module_id"] = port.get("module_id")
+        o["in_service_s"] = port.get("in_service_s")
+        o["neighbors"] = port.get("neighbors", [])
+        far = [n for n in o["neighbors"] if n["far_tx"] is not None]
+        o["far_tx"] = far[0]["far_tx"] if len(far) == 1 else None
+        o["loss"] = (o["far_tx"] - o["rx_dbm"]
+                     if o["far_tx"] is not None and o["rx_dbm"] is not None and not o["los"] else None)
     optic_ports = {o["port_id"] for o in optics}
     shown = ports if show_all else [
         p for p in ports
-        if (p["rx_errors"] or 0) + (p["tx_errors"] or 0) > 0 or p["id"] in optic_ports]
+        if (p["rx_errors"] or 0) + (p["tx_errors"] or 0) > 0 or p["id"] in optic_ports
+        or p["optic_part"] or p["optic_vendor"] or p["flaps_day"] or p["flap_alarm"]]
     return render_template("switch.html", s=rows[0], ports=shown, port_total=len(ports),
-                           optics=optics, hours=hours, ranges=RANGES, show_all=show_all)
+                           optics=optics, hours=hours, ranges=RANGES, show_all=show_all,
+                           flap_window=settings.get("flap_window_minutes"))
 
 
 @main_bp.get("/api/changes")
@@ -299,12 +465,14 @@ def history(switch_id):
 
     optic_rows = dbm.query(
         "SELECT p.id, p.name, p.alias, p.optic_part, p.if_index,"
+        "       coalesce(m.rx_min_dbm, %s) AS floor,"
         "       floor(extract(epoch FROM o.ts) / %s) * %s AS t,"
         "       avg(o.rx_dbm) AS rx, avg(o.tx_dbm) AS tx, avg(o.temp_c) AS temp"
         "  FROM optic_samples o JOIN ports p ON p.id = o.port_id"
+        "  LEFT JOIN optic_models m ON m.id = p.optic_model_id"
         " WHERE p.switch_id = %s AND o.ts > now() - make_interval(hours => %s)"
-        " GROUP BY p.id, t ORDER BY p.if_index, t",
-        (bucket, bucket, switch_id, hours))
+        " GROUP BY p.id, t, m.rx_min_dbm ORDER BY p.if_index, t",
+        (cfg["rx_min_dbm"], bucket, bucket, switch_id, hours))
     error_rows = dbm.query(
         "SELECT p.id, p.name, p.alias, p.if_index,"
         "       floor(extract(epoch FROM e.ts) / %s) * %s AS t,"
@@ -319,6 +487,8 @@ def history(switch_id):
         for r in rows:
             entry = out.setdefault(r["id"], {"port": r["name"], "alias": r["alias"] or "",
                                              "part": r.get("optic_part") or "", "points": []})
+            if "floor" in r:
+                entry["floor"] = r["floor"]
             entry["points"].append(point(r))
         return list(out.values())
 
@@ -536,9 +706,11 @@ def switch_toggle(switch_id):
 @main_bp.post("/switches/<int:switch_id>/remove")
 @admin_required
 def switch_remove(switch_id):
+    from app.services.poller import close_orphan_stays
     with dbm.get_db() as cur:
         cur.execute("DELETE FROM switches WHERE id = %s RETURNING ip, name", (switch_id,))
         row = cur.fetchone()
+        close_orphan_stays(cur)          # its modules' stays end at their last poll
     if row is None:
         abort(404)
     audit.info("SWITCH_REMOVE id=%d ip=%s name=%r actor=%s", switch_id, row["ip"],

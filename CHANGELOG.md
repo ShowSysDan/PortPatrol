@@ -6,6 +6,90 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.15.1] — 2026-12-10
+
+### Fixed
+- Switch page error (500) when the far end of a link transmits exactly
+  0.0 dBm.
+- A module moved to a switch that is stored before its old one in the same
+  poll is followed at once (`OPTIC_MOVED`), not first taken for a cloned
+  serial. The cloned-serial note clears once the clone is gone.
+- Removing a switch (or pruning a port) ends its modules' stays at their
+  last poll, instead of leaving them "still there" for ever.
+- A flap alarm left on a paused or not-responding switch no longer shows in
+  Top issues or on its Overview card.
+- LLDP neighbors and link loss only use neighbors seen in the last few
+  polls, not rows a failed LLDP read left behind.
+- A switch sending odd digits in an LLDP or uptime value no longer fails
+  the whole poll.
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
+## [1.15.0] — 2026-12-10
+
+### Added
+- **Modules followed by serial number.** Each module (vendor + part +
+  serial) has a page: time in service (time a poll saw it installed),
+  first / last seen, and every switch and port it has been in, with dates.
+  Serial numbers link to it from the switch and Optics pages, and the
+  Optics page has a serial search and, per model, the modules seen before
+  but not installed now. A module turning up in another port or switch logs
+  `OPTIC_MOVED` (from / to). Cloned serials (two ports at once) are noted,
+  not counted as moves.
+- **Link flap detection.** Each poll reads `ifLastChange` and `sysUpTime`
+  as well as the link status, so a port that went down and came back between
+  two polls is caught. `LINK_FLAP` / `LINK_FLAP_CLEAR` events, a *Flaps*
+  column (24 h) on the switch page, a *flapping* line on Overview cards and
+  a new Top issues kind. Settings → Alarms: *Link flapping after* (3
+  changes), *Link flap window* (15 min), *Watch link flaps on* (`modules`
+  = ports with an SFP module, the default, or `all`); Top issues → *Link
+  flapping* (warning).
+- **LLDP neighbors.** Each poll reads LLDP-MIB. The switch page shows every
+  port's neighbor (linked when PortPatrol polls it), and on optics whose far
+  end is also polled, the far end and the **link loss** (far transmit minus
+  near receive).
+
+### Changed
+- Schema: new tables `optic_modules`, `optic_placements`, `link_changes`,
+  `lldp_neighbors`; new columns `switches.uptime_ticks`,
+  `switches.lldp_chassis`, `ports.last_change`, `ports.flap_alarm` (added on
+  start).
+- Each poll makes a few more SNMP requests (LLDP, `ifLastChange`).
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
+## [1.14.0] — 2026-12-09
+
+### Added
+- **SFP module inventory.** Every poll reads each port's module from the
+  switch (vendor, part number, serial, type such as 10GBase-LR, from
+  `1.3.6.1.4.1.4526.10.43.1.19.1`), including modules without diagnostics.
+  The switch page shows it in the optics and port tables.
+- **Optics page** (new menu item): every module model found (vendor + part
+  number), how many are installed, weakest / median receive level, how many
+  are below the floor or dark, and where each one is (click a model).
+- **Receive floor per module model.** Admins set it on the Optics page
+  (blank = the global *Optic receive floor*). Used by `OPTIC_LOW` /
+  `OPTIC_OK`, the meters, the charts' floor line, the Overview and Top
+  issues. Changes are audited (`OPTIC_MODEL_CHANGE`); a model no longer
+  installed can be forgotten (`OPTIC_MODEL_FORGET`).
+- **`OPTIC_INSERTED` / `OPTIC_REMOVED` events** (INFO) when a module appears,
+  leaves or is swapped for another (serial changes). Not logged for modules
+  already installed when upgrading. `OPTIC_` event lines now carry
+  `optic=<part number>`.
+
+### Changed
+- Schema: new table `optic_models`, new `ports` columns `optic_vendor`,
+  `optic_serial`, `optic_type`, `optic_model_id` (added on start).
+
+Deploy: PortPatrol server — `git pull`, then `sudo systemctl restart portpatrol`.
+
+---
+
 ## [1.13.0] — 2026-12-09
 
 ### Changed
